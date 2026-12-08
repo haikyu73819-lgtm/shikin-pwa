@@ -766,3 +766,7 @@ button {
   color: var(--text-secondary);
   font-size: 13px;
 }
+.payment-preview { margin-bottom: 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg-card); }
+.payment-preview summary { cursor: pointer; padding: 14px; color: var(--accent-strong); font-size: 14px; font-weight: 600; }
+.payment-preview ol { margin: 0; padding: 0 14px; list-style: none; }
+.payment-preview li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; padding: 9px 0; border-top: 1px solid var(--border); font-size: 14px; font-variant-numeric: tabular-nums; }

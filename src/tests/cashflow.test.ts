@@ -42,6 +42,26 @@ function createEmptyData(currentBalance: number | null = 50000): AllFinancialDat
 }
 
 describe('資金管理ロジック：残高計算・警告・二重計上防止・シミュレーション', () => {
+  it('2月末からの月末払いは3月31日に戻り、引き落とし直後には同日の給料を含めない', () => {
+    const data = createEmptyData(10000);
+    data.cards.push({ id: 1, name: '月末カード', kind: 'credit', closingDay: 31, paymentDay: 31,
+      paymentMonthOffset: 1, createdAt: '2027-01-01T00:00:00Z' });
+    data.incomes.push({ id: 2, sourceName: '給料', amount: 8000, payDay: 28, frequency: 'once',
+      startDate: '2027-02-28', isConfirmed: true });
+    const result = simulateCardPurchase(data, {cardId: 1, amount: 6000, purchaseDate: '2027-01-15',
+      installmentCount: 2, firstPaymentDate: '2027-02-28'}, '2027-01-15');
+    expect(result.afterBalanceAfterPayment).toBe(7000);
+    expect(result.scheduledPaymentDates).toEqual([{date: '2027-02-28', amount: 3000}, {date: '2027-03-31', amount: 3000}]);
+  });
+
+  it('開始日よりも前の固定費・給料を初月の予定に含めない', () => {
+    const data = createEmptyData();
+    data.fixedCosts.push({id: 1, name: '月会費', amount: 1000, paymentDay: 5, paymentMethod: 'bank',
+      frequency: 'monthly', startDate: '2027-02-10', isConfirmed: true});
+    data.incomes.push({id: 2, sourceName: '給料', amount: 2000, payDay: 8, frequency: 'monthly',
+      startDate: '2027-02-10', isConfirmed: true});
+    expect(generateCashflowEvents(data, '2027-02', 2).map(e => e.date)).toEqual(['2027-03-05','2027-03-08']);
+  });
   it('1. 給料日前の残高不足：月末残高がプラスでも途中でマイナスになる場合は警告する（同日は出金優先）', () => {
     const data = createEmptyData(30000);
     data.cards.push({

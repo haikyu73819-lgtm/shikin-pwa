@@ -189,7 +189,7 @@ export function generateCashflowEvents(
         fc.frequency === 'once' ? fc.startDate : resolveDayInMonth(year, month, fc.paymentDay);
       const paymentDate = ov?.paymentDate ?? defaultDate;
 
-      if (paymentDate < fc.startDate && fc.frequency === 'once') continue;
+      if (paymentDate < fc.startDate) continue;
       if (fc.endDate && paymentDate > fc.endDate) continue;
 
       const amount = ov?.amount ?? fc.amount;
@@ -270,6 +270,7 @@ export function generateCashflowEvents(
         inc.frequency === 'once' ? inc.startDate : resolveDayInMonth(year, month, inc.payDay);
       const payDate = ov?.payDate ?? defaultDate;
 
+      if (payDate < inc.startDate) continue;
       if (inc.endDate && payDate > inc.endDate) continue;
 
       const amount = ov?.amount ?? inc.amount;
@@ -551,7 +552,10 @@ export function simulateCardPurchase(
   const totalAmount = Math.max(0, Math.round(input.amount));
 
   const firstYM = toYearMonth(input.firstPaymentDate);
-  const paymentDay = Number(input.firstPaymentDate.split('-')[2]);
+  const firstMonth = parseYearMonth(firstYM);
+  const scheduledFirst = card && resolveDayInMonth(firstMonth.year, firstMonth.month, card.paymentDay);
+  const paymentDay = card && scheduledFirst === input.firstPaymentDate
+    ? card.paymentDay : Number(input.firstPaymentDate.split('-')[2]);
 
   const baseMonthly = Math.floor(totalAmount / count);
   const remainder = totalAmount - baseMonthly * count;
@@ -604,6 +608,7 @@ export function simulateCardPurchase(
     for (const ev of proj.events) {
       if (ev.date < proj.today) continue;
       if (ev.date > targetDate) break;
+      if (ev.date === targetDate && ev.type === 'income') break;
       if (ev.affectsBalance) {
         bal = ev.balanceAfter;
       }
