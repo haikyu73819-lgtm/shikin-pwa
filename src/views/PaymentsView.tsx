@@ -117,6 +117,7 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
   const [fcPayDay, setFcPayDay] = useState('1');
   const [fcMethod, setFcMethod] = useState<FixedCostPaymentMethod>('bank');
   const [fcCardId, setFcCardId] = useState<string>('');
+  const [fcDeductFromBalance, setFcDeductFromBalance] = useState(false);
   const [fcFreq, setFcFreq] = useState<FixedCostFrequency>('monthly');
   const [fcStartDate, setFcStartDate] = useState(today);
   const [fcEndDate, setFcEndDate] = useState('');
@@ -275,6 +276,7 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
     setFcPayDay(String(Number(today.split('-')[2])));
     setFcMethod(method);
     setFcCardId(data.cards[0]?.id ? String(data.cards[0].id) : '');
+    setFcDeductFromBalance(false);
     setFcFreq(freq);
     setFcStartDate(today);
     setFcEndDate('');
@@ -295,6 +297,7 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
     );
     setFcMethod(fc.paymentMethod);
     setFcCardId(fc.cardId ? String(fc.cardId) : '');
+    setFcDeductFromBalance(Boolean(fc.deductFromBalance));
     setFcFreq(fc.frequency);
     setFcStartDate(fc.startDate);
     setFcEndDate(fc.endDate ?? '');
@@ -323,6 +326,7 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
           paymentDay: payDay,
           paymentMethod: fcMethod,
           cardId: fcMethod === 'card' && fcCardId ? Number(fcCardId) : null,
+          deductFromBalance: fcMethod === 'card' ? fcDeductFromBalance : true,
           frequency: fcFreq,
           startDate: fcStartDate,
           endDate: fcEndDate || null,
@@ -342,6 +346,7 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
         paymentDay: payDay,
         paymentMethod: fcMethod,
         cardId: fcMethod === 'card' && fcCardId ? Number(fcCardId) : null,
+        deductFromBalance: fcMethod === 'card' ? fcDeductFromBalance : true,
         frequency: fcFreq,
         startDate: fcStartDate,
         endDate: fcEndDate || null,
@@ -920,11 +925,15 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
                             <span>{freqLabel}</span>
                             <span
                               className={`badge ${
-                                fc.paymentMethod === 'card' ? 'badge-tentative' : 'badge-accent'
+                                fc.paymentMethod === 'card' && !fc.deductFromBalance
+                                  ? 'badge-tentative'
+                                  : 'badge-accent'
                               }`}
                             >
                               {fc.paymentMethod === 'card'
-                                ? `${cardName ?? 'カード・ペイディ'}経由（二重計上防止）`
+                                ? fc.deductFromBalance
+                                  ? `${cardName ?? 'カード・ペイディ'}払い（残高から自動引落）`
+                                  : `${cardName ?? 'カード・ペイディ'}経由（二重計上防止）`
                                 : `${data.settings.bankName}直接引落`}
                             </span>
                           </div>
@@ -935,7 +944,7 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
                       </div>
 
                       <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
-                        {fc.paymentMethod === 'bank' && fc.id !== undefined && (
+                        {(fc.paymentMethod === 'bank' || fc.deductFromBalance) && fc.id !== undefined && (
                           <button
                             type="button"
                             className="btn btn-secondary btn-sm"
@@ -1677,6 +1686,27 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
                       </option>
                     ))}
                   </select>
+                </div>
+              )}
+
+              {fcMethod === 'card' && (
+                <div className="form-group">
+                  <div className="switch-row">
+                    <div>
+                      <div style={{ fontWeight: 600, fontSize: 13 }}>
+                        残高から自動で引き落とす
+                      </div>
+                      <div className="text-secondary" style={{ fontSize: 11 }}>
+                        カード・ペイディの請求額とは分けて管理する場合にON
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className={`switch-toggle ${fcDeductFromBalance ? 'on' : ''}`}
+                      aria-label="残高から自動で引き落とす切替"
+                      onClick={() => setFcDeductFromBalance((v) => !v)}
+                    />
+                  </div>
                 </div>
               )}
 

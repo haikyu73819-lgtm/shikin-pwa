@@ -59,6 +59,7 @@ export interface FixedCost {
   paymentDay: number; // 1-31
   paymentMethod: FixedCostPaymentMethod;
   cardId?: number | null;
+  deductFromBalance?: boolean; // カード・ペイディ払いでも請求額と分けて残高から自動引き落としする場合 true
   frequency: FixedCostFrequency;
   startDate: string; // 'YYYY-MM-DD'
   endDate?: string | null; // 'YYYY-MM-DD'

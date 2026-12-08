@@ -196,10 +196,11 @@ export function generateCashflowEvents(
 
       const isCardMethod = fc.paymentMethod === 'card';
       const cardName = fc.cardId ? cardMap.get(fc.cardId)?.name : undefined;
+      const excludeAsCard = isCardMethod && !fc.deductFromBalance;
 
-      const affectsBalance = !isCardMethod && !(isPaid && reflectedInBalance);
+      const affectsBalance = !excludeAsCard && !(isPaid && reflectedInBalance);
       let excludedReason: string | undefined;
-      if (isCardMethod) {
+      if (excludeAsCard) {
         excludedReason = cardName
           ? `${cardName}経由（請求と二重計上防止）`
           : 'カード・ペイディ経由（二重計上防止）';
@@ -214,8 +215,12 @@ export function generateCashflowEvents(
         title: fc.name,
         subtitle: isCardMethod
           ? cardName
-            ? `${cardName}払い`
-            : 'カード・ペイディ払い'
+            ? fc.deductFromBalance
+              ? `${cardName}払い（個別引落）`
+              : `${cardName}払い`
+            : fc.deductFromBalance
+              ? 'カード・ペイディ払い（個別引落）'
+              : 'カード・ペイディ払い'
           : `${data.settings.bankName} 直接引落`,
         category: 'fixed_cost',
         type: 'expense',
@@ -417,15 +422,56 @@ export function calculateProjection(
     }
   }
 
-  const nextWithdrawal =
+  const firstWithdrawalEvent =
     projectedEvents.find(
       (ev) => ev.date >= today && ev.type === 'expense' && ev.affectsBalance && ev.amount > 0
     ) ?? null;
+
+  let nextWithdrawal: ProjectedEvent | null = null;
+  if (firstWithdrawalEvent) {
+    const sameDayWithdrawals = projectedEvents.filter(
+      (ev) =>
+        ev.date === firstWithdrawalEvent.date &&
+        ev.type === 'expense' &&
+        ev.affectsBalance &&
+        ev.amount > 0
+    );
+    const totalAmount = sameDayWithdrawals.reduce((sum, ev) => sum + ev.amount, 0);
+    const allConfirmed = sameDayWithdrawals.every((ev) => ev.isConfirmed);
+    nextWithdrawal = {
+      ...firstWithdrawalEvent,
+      amount: totalAmount,
+      title:
+        sameDayWithdrawals.length > 1
+          ? `${firstWithdrawalEvent.title} ほか${sameDayWithdrawals.length - 1}件`
+          : firstWithdrawalEvent.title,
+      isConfirmed: allConfirmed,
+    };
+  }
 
   const nextIncomeEvent =
     projectedEvents.find(
       (ev) => ev.date >= today && ev.type === 'income' && ev.affectsBalance && ev.amount > 0
     ) ?? null;
+
+  let nextPaydayTotalAmount: number | null = null;
+  let nextPaydayTitle: string | null = null;
+  let nextPaydayConfirmed: boolean | null = null;
+  if (nextIncomeEvent) {
+    const sameDayIncomes = projectedEvents.filter(
+      (ev) =>
+        ev.date === nextIncomeEvent.date &&
+        ev.type === 'income' &&
+        ev.affectsBalance &&
+        ev.amount > 0
+    );
+    nextPaydayTotalAmount = sameDayIncomes.reduce((sum, ev) => sum + ev.amount, 0);
+    nextPaydayTitle =
+      sameDayIncomes.length > 1
+        ? `${nextIncomeEvent.title} ほか${sameDayIncomes.length - 1}件`
+        : nextIncomeEvent.title;
+    nextPaydayConfirmed = sameDayIncomes.every((ev) => ev.isConfirmed);
+  }
 
   let minBalanceUntilMonthEnd = currentBalance;
   for (const ev of projectedEvents) {
@@ -465,9 +511,9 @@ export function calculateProjection(
     dailyUntilNextPayday,
     daysUntilNextPayday,
     nextPaydayDate: nextIncomeEvent?.date ?? null,
-    nextPaydayAmount: nextIncomeEvent?.amount ?? null,
-    nextPaydayTitle: nextIncomeEvent?.title ?? null,
-    nextPaydayConfirmed: nextIncomeEvent?.isConfirmed ?? null,
+    nextPaydayAmount: nextPaydayTotalAmount,
+    nextPaydayTitle,
+    nextPaydayConfirmed,
     minReserveBalance: minReserve,
   };
 

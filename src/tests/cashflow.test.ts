@@ -584,4 +584,84 @@ describe('資金管理ロジック：残高計算・警告・二重計上防止�
     expect(projFeb.firstShortfall?.date).toBe('2027-02-27');
     expect(projFeb.firstShortfall?.shortfallAmount).toBe(1600);
   });
+
+  it('13. カード・ペイディ払いの固定費でも deductFromBalance=true なら残高計算・当日自動反映に含まれる', async () => {
+    const testDb = new ShikinDatabase(`TestDB_Deduct_${Date.now()}`);
+    await ensureInitialSettings(testDb);
+    await testDb.settings.put({
+      ...DEFAULT_SETTINGS,
+      currentBalance: 10000,
+      balanceUpdatedAt: '2026-12-08T09:00:00.000Z',
+      onboardingDismissed: true,
+    });
+    const paidyId = await saveCard(
+      {
+        name: 'ペイディ',
+        kind: 'paidy',
+        closingDay: 31,
+        paymentDay: 27,
+        paymentMonthOffset: 1,
+      },
+      testDb
+    );
+    await saveFixedCost(
+      {
+        name: 'povo',
+        amount: 2200,
+        paymentDay: 27,
+        paymentMethod: 'card',
+        cardId: paidyId,
+        deductFromBalance: true,
+        frequency: 'monthly',
+        startDate: '2026-12-01',
+        isConfirmed: true,
+      },
+      testDb
+    );
+
+    const res = await applyDueEventsToBalance('2026-12-27', testDb);
+    expect(res.appliedEvents).toHaveLength(1);
+    expect(res.balanceDelta).toBe(-2200);
+    expect(res.newBalance).toBe(7800);
+    await testDb.delete();
+  });
+
+  it('14. 「次の引き落とし」が同じ日に複数ある場合、その日の合計金額と件数を返す', () => {
+    const data = createEmptyData(60000);
+    data.cards.push({
+      id: 1,
+      name: 'PayPayカード（VISA）',
+      kind: 'credit',
+      closingDay: 31,
+      paymentDay: 27,
+      paymentMonthOffset: 1,
+      createdAt: '2026-12-01T00:00:00Z',
+    });
+    data.cardBills.push({
+      id: 10,
+      cardId: 1,
+      yearMonth: '2026-12',
+      amount: 45330,
+      paymentDate: '2026-12-27',
+      isConfirmed: true,
+      isPaid: false,
+      reflectedInBalance: false,
+    });
+    data.fixedCosts.push({
+      id: 20,
+      name: 'povo',
+      amount: 2200,
+      paymentDay: 27,
+      paymentMethod: 'bank',
+      frequency: 'monthly',
+      startDate: '2026-12-01',
+      isConfirmed: true,
+    });
+
+    const proj = calculateProjection(data, '2026-12-08');
+    expect(proj.nextWithdrawal).not.toBeNull();
+    expect(proj.nextWithdrawal?.date).toBe('2026-12-27');
+    expect(proj.nextWithdrawal?.amount).toBe(47530); // 45,330 + 2,200
+    expect(proj.nextWithdrawal?.title).toContain('ほか1件');
+  });
 });
