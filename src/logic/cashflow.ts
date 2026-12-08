@@ -48,7 +48,7 @@ export function getInstallmentMetrics(plan: InstallmentPlan) {
  * 対象月リスト（前月〜指定か月先）に対するすべての入出金イベントを生成
  * 二重計上防止ルール：
  * 1. 支払い済み/入金済み かつ 口座残高に反映済み -> affectsBalance = false
- * 2. クレジットカード経由の固定費 -> affectsBalance = false（カード請求額と二重計上しない）
+ * 2. クレジットカード・ペイディ経由の固定費 -> affectsBalance = false（請求額と二重計上しない）
  * 3. ペイディ合計請求額(includesInstallments=true)がある月のiPhone分割払い -> affectsBalance = false
  * 4. 完済済み分割払い -> 予定を生成しない
  * 5. シフト制給料(amountMode==='per_month') -> 月ごとの金額が未登録の月は予定を生成しない
@@ -70,7 +70,6 @@ export function generateCashflowEvents(
     if (c.id !== undefined) cardMap.set(c.id, c);
   }
 
-  // 同月に「分割払い込みのペイディ合計請求額」が登録されている月を把握（二重計上防止）
   const paidyIncludesInstallmentsMonths = new Set<string>();
   for (const bill of data.cardBills) {
     const card = cardMap.get(bill.cardId);
@@ -202,8 +201,8 @@ export function generateCashflowEvents(
       let excludedReason: string | undefined;
       if (isCardMethod) {
         excludedReason = cardName
-          ? `${cardName}経由（カード請求と二重計上防止）`
-          : 'カード経由（二重計上防止）';
+          ? `${cardName}経由（請求と二重計上防止）`
+          : 'カード・ペイディ経由（二重計上防止）';
       } else if (isPaid && reflectedInBalance) {
         excludedReason = '口座残高に反映済み';
       }
@@ -216,7 +215,7 @@ export function generateCashflowEvents(
         subtitle: isCardMethod
           ? cardName
             ? `${cardName}払い`
-            : 'カード払い'
+            : 'カード・ペイディ払い'
           : `${data.settings.bankName} 直接引落`,
         category: 'fixed_cost',
         type: 'expense',
@@ -252,7 +251,6 @@ export function generateCashflowEvents(
       const ov = incomeOverrideMap.get(`${inc.id}:${ym}`);
       if (ov?.isSkipped) continue;
 
-      // シフト制（月ごとに金額入力）の場合、その月の金額が未登録なら予定を生成しない
       if (isPerMonthShift && (ov === undefined || ov.amount === undefined)) {
         continue;
       }
@@ -309,10 +307,6 @@ export function sortCashflowEvents(events: CashflowEvent[]): CashflowEvent[] {
 
 /**
  * 予定日当日（date <= today）に達し、まだ現在残高へ反映されていないイベントを抽出する。
- * - 概算（未確定）のイベントも対象に含める
- * - カード経由固定費・ペイディ合算済み分割払い・すでに残高反映済みの項目は affectsBalance===false のため除外
- * - 現在残高が未登録（null）の場合は対象なし
- * - 手動残高更新日（balanceUpdatedDate）より前の過去予定は二重計上防止のため除外
  */
 export function findDueEventsForAutoReflect(
   data: AllFinancialData,
@@ -336,12 +330,14 @@ export function findDueEventsForAutoReflect(
 
 /**
  * 残高推移・残高不足警告・自由に使える金額を計算するメイン関数
+ * @param warningWindowDays 残高不足警告の対象日数（デフォルト30日以内。シミュレーション時は null で全期間）
  */
 export function calculateProjection(
   data: AllFinancialData,
   today: string,
   extraEvents: CashflowEvent[] = [],
-  horizonMonths = 3
+  horizonMonths = 3,
+  warningWindowDays: number | null = 30
 ): ProjectionResult {
   const currentYM = toYearMonth(today);
   const startYM = addMonths(currentYM, -1);
@@ -366,7 +362,10 @@ export function calculateProjection(
         ev.type === 'income' ? runningBalance + ev.amount : runningBalance - ev.amount;
     }
 
-    const isShortfall = shouldApply && ev.type === 'expense' && runningBalance < 0;
+    const withinWarningWindow =
+      warningWindowDays === null || diffDays(today, ev.date) <= warningWindowDays;
+    const isShortfall =
+      shouldApply && ev.type === 'expense' && runningBalance < 0 && withinWarningWindow;
 
     const proj: ProjectedEvent = {
       ...ev,
@@ -538,8 +537,9 @@ export function simulateCardPurchase(
   }
 
   const horizonNeeded = Math.max(3, diffMonths(toYearMonth(today), addMonths(firstYM, count)) + 1);
-  const beforeProjection = calculateProjection(data, today, [], horizonNeeded);
-  const afterProjection = calculateProjection(data, today, simulatedEvents, horizonNeeded);
+  // シミュレーション時は翌月・翌々月の引き落としによる残高不足も検知するため warningWindowDays=null
+  const beforeProjection = calculateProjection(data, today, [], horizonNeeded, null);
+  const afterProjection = calculateProjection(data, today, simulatedEvents, horizonNeeded, null);
 
   const existingBill = data.cardBills.find(
     (b) => b.cardId === input.cardId && b.yearMonth === firstYM

@@ -557,4 +557,31 @@ describe('資金管理ロジック：残高計算・警告・二重計上防止�
 
     await testDb.delete();
   });
+
+  it('12. 残高不足警告は今日から30日以内に限定し、2〜3か月先の未登録給料によるノイズ警告を出さない', () => {
+    const data = createEmptyData(5000);
+    // 毎月27日に銀行引き落としの固定費 2,200円（12/27→2800円, 1/27→600円, 2/27→-1600円）
+    data.fixedCosts.push({
+      id: 99,
+      name: 'povo',
+      amount: 2200,
+      paymentDay: 27,
+      paymentMethod: 'bank',
+      frequency: 'monthly',
+      startDate: '2026-12-01',
+      isConfirmed: true,
+    });
+
+    // 12/8時点では30日以内（〜1/7）は残高プラスなので警告を出さない
+    const proj = calculateProjection(data, '2026-12-08');
+    expect(proj.firstShortfall).toBeNull();
+
+    // 2/1時点（2/27が30日以内に入る）では残高不足を正しく警告する
+    const dataFeb = createEmptyData(600);
+    dataFeb.fixedCosts.push(...data.fixedCosts);
+    const projFeb = calculateProjection(dataFeb, '2027-02-01');
+    expect(projFeb.firstShortfall).not.toBeNull();
+    expect(projFeb.firstShortfall?.date).toBe('2027-02-27');
+    expect(projFeb.firstShortfall?.shortfallAmount).toBe(1600);
+  });
 });

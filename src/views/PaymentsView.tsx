@@ -924,7 +924,7 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
                               }`}
                             >
                               {fc.paymentMethod === 'card'
-                                ? `${cardName ?? 'カード'}経由（二重計上防止）`
+                                ? `${cardName ?? 'カード・ペイディ'}経由（二重計上防止）`
                                 : `${data.settings.bankName}直接引落`}
                             </span>
                           </div>
@@ -1655,14 +1655,14 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
                   onChange={(e) => setFcMethod(e.target.value as FixedCostPaymentMethod)}
                 >
                   <option value="bank">{data.settings.bankName}から直接引き落とし</option>
-                  <option value="card">クレジットカード経由（残高計算で二重計上しない）</option>
+                  <option value="card">カード・ペイディ経由（残高計算で二重計上しない）</option>
                 </select>
               </div>
 
               {fcMethod === 'card' && data.cards.length > 0 && (
                 <div className="form-group">
                   <label className="form-label" htmlFor="fc-card">
-                    利用カード
+                    利用カード・ペイディ
                   </label>
                   <select
                     id="fc-card"
@@ -1670,7 +1670,7 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
                     value={fcCardId}
                     onChange={(e) => setFcCardId(e.target.value)}
                   >
-                    <option value="">カード未指定</option>
+                    <option value="">カード・ペイディ未指定</option>
                     {data.cards.map((c) => (
                       <option key={c.id} value={c.id}>
                         {c.name}
