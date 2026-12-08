@@ -426,6 +426,7 @@ button {
   flex-direction: column;
   gap: 6px;
   margin-bottom: 14px;
+  min-width: 0;
 }
 
 .form-label {
@@ -437,7 +438,11 @@ button {
 .form-input,
 .form-select {
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
   min-height: 44px;
+  appearance: none;
+  -webkit-appearance: none;
   padding: 10px 12px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-strong);
