@@ -28,6 +28,15 @@ export const CalendarView: React.FC<CalendarViewProps> = ({ data, projection }) 
   const [viewYearMonth, setViewYearMonth] = useState(() => toYearMonth(projection.today));
   const [selectedDate, setSelectedDate] = useState(projection.today);
 
+  const selectDate = (date: string) => {
+    setSelectedDate(date);
+    setViewYearMonth(toYearMonth(date));
+  };
+  const moveMonth = (offset: number) => {
+    const month = addMonths(viewYearMonth, offset);
+    selectDate(month === toYearMonth(projection.today) ? projection.today : month + '-01');
+  };
+
   const cells = useMemo(() => getCalendarGrid(viewYearMonth), [viewYearMonth]);
 
   const eventsByDate = useMemo(() => {
@@ -83,14 +92,14 @@ export const CalendarView: React.FC<CalendarViewProps> = ({ data, projection }) 
             type="button"
             className="icon-btn"
             aria-label="前月"
-            onClick={() => setViewYearMonth((ym) => addMonths(ym, -1))}
+            onClick={() => moveMonth(-1)}
           >
             <ChevronLeft size={18} />
           </button>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <strong style={{ fontSize: 16 }}>{formatYearMonthJP(viewYearMonth)}</strong>
-            {viewYearMonth !== toYearMonth(projection.today) && (
+            {selectedDate !== projection.today && (
               <button
                 type="button"
                 className="btn btn-secondary btn-sm"
@@ -99,7 +108,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({ data, projection }) 
                   setSelectedDate(projection.today);
                 }}
               >
-                今月
+                今日
               </button>
             )}
           </div>
@@ -108,7 +117,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({ data, projection }) 
             type="button"
             className="icon-btn"
             aria-label="翌月"
-            onClick={() => setViewYearMonth((ym) => addMonths(ym, 1))}
+            onClick={() => moveMonth(1)}
           >
             <ChevronRight size={18} />
           </button>
@@ -138,7 +147,9 @@ export const CalendarView: React.FC<CalendarViewProps> = ({ data, projection }) 
                 className={`cal-cell ${!cell.inMonth ? 'out-month' : ''} ${
                   isToday ? 'today' : ''
                 } ${isSelected ? 'selected' : ''} ${hasShortfall ? 'shortfall-day' : ''}`}
-                onClick={() => setSelectedDate(cell.date)}
+                aria-label={formatShortDate(cell.date) + (dayEvents.length ? "、予定" + dayEvents.length + "件" : "")}
+                aria-pressed={isSelected}
+                onClick={() => selectDate(cell.date)}
               >
                 <span className="cal-day-num">{dayNum}</span>
                 <div className="cal-dots">
