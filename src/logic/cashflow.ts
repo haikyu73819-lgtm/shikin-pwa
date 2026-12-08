@@ -1,0 +1,570 @@
+import type {
+  AllFinancialData,
+  CashflowEvent,
+  InstallmentPlan,
+  ProjectedEvent,
+  ProjectionResult,
+  ShortfallWarning,
+  SimulationInput,
+  SimulationResult,
+  SpendableSummary,
+} from '../types/models';
+import {
+  addMonths,
+  diffDays,
+  diffMonths,
+  getMonthEndDate,
+  getMonthStartDate,
+  parseYearMonth,
+  resolveDayInMonth,
+  toYearMonth,
+} from './dateUtils';
+
+/**
+ * 分割払いの進捗・残高情報を自動計算
+ */
+export function getInstallmentMetrics(plan: InstallmentPlan) {
+  const safePaid = Math.max(0, Math.min(plan.paidCount, plan.totalCount));
+  const remainingCount = Math.max(0, plan.totalCount - safePaid);
+  const paidAmount = Math.min(plan.totalAmount, safePaid * plan.monthlyAmount);
+  const remainingAmount = remainingCount === 0 ? 0 : Math.max(0, plan.totalAmount - paidAmount);
+  const endYearMonth = addMonths(plan.startYearMonth, Math.max(0, plan.totalCount - 1));
+  const isCompleted = remainingCount === 0;
+  const progressPercent =
+    plan.totalCount > 0 ? Math.min(100, Math.round((safePaid / plan.totalCount) * 100)) : 100;
+
+  return {
+    paidCount: safePaid,
+    remainingCount,
+    remainingAmount,
+    endYearMonth,
+    isCompleted,
+    progressPercent,
+  };
+}
+
+/**
+ * 対象月リスト（前月〜指定か月先）に対するすべての入出金イベントを生成
+ * 二重計上防止ルール：
+ * 1. 支払い済み/入金済み かつ 口座残高に反映済み -> affectsBalance = false
+ * 2. クレジットカード経由の固定費 -> affectsBalance = false（カード請求額と二重計上しない）
+ * 3. ペイディ合計請求額(includesInstallments=true)がある月のiPhone分割払い -> affectsBalance = false
+ * 4. 完済済み分割払い -> 予定を生成しない
+ */
+export function generateCashflowEvents(
+  data: AllFinancialData,
+  startYearMonth: string,
+  monthCount: number
+): CashflowEvent[] {
+  const events: CashflowEvent[] = [];
+  const months: string[] = [];
+  for (let i = 0; i < monthCount; i++) {
+    months.push(addMonths(startYearMonth, i));
+  }
+  const monthSet = new Set(months);
+
+  const cardMap = new Map<number, (typeof data.cards)[number]>();
+  for (const c of data.cards) {
+    if (c.id !== undefined) cardMap.set(c.id, c);
+  }
+
+  // 同月に「分割払い込みのペイディ合計請求額」が登録されている月を把握（二重計上防止）
+  const paidyIncludesInstallmentsMonths = new Set<string>();
+  for (const bill of data.cardBills) {
+    const card = cardMap.get(bill.cardId);
+    if (card && card.kind === 'paidy' && bill.includesInstallments && bill.amount > 0) {
+      paidyIncludesInstallmentsMonths.add(bill.yearMonth);
+    }
+  }
+
+  // 1. クレジットカード・ペイディ請求額
+  for (const bill of data.cardBills) {
+    if (!monthSet.has(bill.yearMonth)) continue;
+    const card = cardMap.get(bill.cardId);
+    if (!card) continue;
+
+    const alreadyReflected = bill.isPaid && bill.reflectedInBalance;
+    events.push({
+      uid: `cardBill-${bill.id ?? `${bill.cardId}-${bill.yearMonth}`}`,
+      date: bill.paymentDate,
+      yearMonth: bill.yearMonth,
+      title: card.name,
+      subtitle:
+        card.kind === 'paidy' && bill.includesInstallments
+          ? '分割払い込み合計請求'
+          : card.kind === 'paidy'
+            ? 'ペイディ通常利用分'
+            : 'カード引き落とし',
+      category: card.kind === 'paidy' ? 'paidy' : 'card',
+      type: 'expense',
+      amount: bill.amount,
+      isConfirmed: bill.isConfirmed,
+      isCompleted: bill.isPaid,
+      reflectedInBalance: bill.reflectedInBalance,
+      affectsBalance: !alreadyReflected,
+      excludedReason: alreadyReflected ? '口座残高に反映済み' : undefined,
+      sourceType: 'cardBill',
+      sourceId: bill.id ?? 0,
+      cardId: bill.cardId,
+    });
+  }
+
+  // 2. 分割払い（ペイディあと払いプランApple専用など）
+  for (const plan of data.installments) {
+    if (plan.id === undefined) continue;
+    const metrics = getInstallmentMetrics(plan);
+    // 完済後は今後の予定には反映しない（対象月内の過去支払済み分も不要ならスキップ、完済なら終了）
+    if (metrics.isCompleted) continue;
+
+    for (const ym of months) {
+      const idx = diffMonths(plan.startYearMonth, ym); // 0-based
+      if (idx < 0 || idx >= plan.totalCount) continue;
+
+      const installmentNumber = idx + 1;
+      const isPaid = installmentNumber <= plan.paidCount;
+      const { year, month } = parseYearMonth(ym);
+      const paymentDate = resolveDayInMonth(year, month, plan.paymentDay);
+
+      // 最終回の端数調整
+      const isLast = installmentNumber === plan.totalCount;
+      const prevTotal = plan.monthlyAmount * (plan.totalCount - 1);
+      const amount = isLast
+        ? Math.max(0, plan.totalAmount - prevTotal)
+        : plan.monthlyAmount;
+
+      const includedInPaidyBill = paidyIncludesInstallmentsMonths.has(ym);
+      const affectsBalance = !isPaid && !includedInPaidyBill;
+
+      let excludedReason: string | undefined;
+      if (isPaid) {
+        excludedReason = '支払い済み（反映済み）';
+      } else if (includedInPaidyBill) {
+        excludedReason = 'ペイディ合計請求に含む（二重計上防止）';
+      }
+
+      events.push({
+        uid: `installment-${plan.id}-${ym}`,
+        date: paymentDate,
+        yearMonth: ym,
+        title: plan.productName,
+        subtitle: `${plan.providerName}（${installmentNumber}/${plan.totalCount}回目）`,
+        category: 'installment',
+        type: 'expense',
+        amount,
+        isConfirmed: true,
+        isCompleted: isPaid,
+        reflectedInBalance: isPaid,
+        affectsBalance,
+        excludedReason,
+        sourceType: 'installment',
+        sourceId: plan.id,
+        installmentIndex: installmentNumber,
+      });
+    }
+  }
+
+  // 3. 固定費（povo・サブスク等）
+  const fixedOverrideMap = new Map<string, (typeof data.fixedCostOverrides)[number]>();
+  for (const ov of data.fixedCostOverrides) {
+    fixedOverrideMap.set(`${ov.fixedCostId}:${ov.yearMonth}`, ov);
+  }
+
+  for (const fc of data.fixedCosts) {
+    if (fc.id === undefined) continue;
+    const startYM = toYearMonth(fc.startDate);
+    const startMonthNum = parseYearMonth(startYM).month;
+
+    for (const ym of months) {
+      if (ym < startYM) continue;
+      if (fc.endDate && ym > toYearMonth(fc.endDate)) continue;
+
+      if (fc.frequency === 'once' && ym !== startYM) continue;
+      if (fc.frequency === 'yearly' && parseYearMonth(ym).month !== startMonthNum) continue;
+
+      const ov = fixedOverrideMap.get(`${fc.id}:${ym}`);
+      if (ov?.isSkipped) continue;
+
+      const { year, month } = parseYearMonth(ym);
+      const defaultDate =
+        fc.frequency === 'once' ? fc.startDate : resolveDayInMonth(year, month, fc.paymentDay);
+      const paymentDate = ov?.paymentDate ?? defaultDate;
+
+      if (paymentDate < fc.startDate && fc.frequency === 'once') continue;
+      if (fc.endDate && paymentDate > fc.endDate) continue;
+
+      const amount = ov?.amount ?? fc.amount;
+      const isConfirmed = ov?.isConfirmed ?? fc.isConfirmed;
+      const isPaid = ov?.isPaid ?? false;
+      const reflectedInBalance = ov?.reflectedInBalance ?? false;
+
+      const isCardMethod = fc.paymentMethod === 'card';
+      const cardName = fc.cardId ? cardMap.get(fc.cardId)?.name : undefined;
+
+      // カード経由の固定費は銀行口座の直接引き落とし計算から除外（二重計上防止）
+      const affectsBalance = !isCardMethod && !(isPaid && reflectedInBalance);
+      let excludedReason: string | undefined;
+      if (isCardMethod) {
+        excludedReason = cardName
+          ? `${cardName}経由（カード請求と二重計上防止）`
+          : 'カード経由（二重計上防止）';
+      } else if (isPaid && reflectedInBalance) {
+        excludedReason = '口座残高に反映済み';
+      }
+
+      events.push({
+        uid: `fixedCost-${fc.id}-${ym}`,
+        date: paymentDate,
+        yearMonth: ym,
+        title: fc.name,
+        subtitle: isCardMethod
+          ? cardName
+            ? `${cardName}払い`
+            : 'カード払い'
+          : `${data.settings.bankName} 直接引落`,
+        category: 'fixed_cost',
+        type: 'expense',
+        amount,
+        isConfirmed,
+        isCompleted: isPaid,
+        reflectedInBalance,
+        affectsBalance,
+        excludedReason,
+        sourceType: 'fixedCost',
+        sourceId: fc.id,
+        cardId: fc.cardId ?? null,
+      });
+    }
+  }
+
+  // 4. アルバイト給料・臨時収入
+  const incomeOverrideMap = new Map<string, (typeof data.incomeOverrides)[number]>();
+  for (const ov of data.incomeOverrides) {
+    incomeOverrideMap.set(`${ov.incomeId}:${ov.yearMonth}`, ov);
+  }
+
+  for (const inc of data.incomes) {
+    if (inc.id === undefined) continue;
+    const startYM = toYearMonth(inc.startDate);
+
+    for (const ym of months) {
+      if (ym < startYM) continue;
+      if (inc.endDate && ym > toYearMonth(inc.endDate)) continue;
+      if (inc.frequency === 'once' && ym !== startYM) continue;
+
+      const ov = incomeOverrideMap.get(`${inc.id}:${ym}`);
+      if (ov?.isSkipped) continue;
+
+      const { year, month } = parseYearMonth(ym);
+      const defaultDate =
+        inc.frequency === 'once' ? inc.startDate : resolveDayInMonth(year, month, inc.payDay);
+      const payDate = ov?.payDate ?? defaultDate;
+
+      if (inc.endDate && payDate > inc.endDate) continue;
+
+      const amount = ov?.amount ?? inc.amount;
+      const isConfirmed = ov?.isConfirmed ?? inc.isConfirmed;
+      const isReceived = ov?.isReceived ?? false;
+      const reflectedInBalance = ov?.reflectedInBalance ?? false;
+      const affectsBalance = !(isReceived && reflectedInBalance);
+
+      events.push({
+        uid: `income-${inc.id}-${ym}`,
+        date: payDate,
+        yearMonth: ym,
+        title: inc.sourceName,
+        subtitle: inc.frequency === 'once' ? '臨時収入' : '給料入金',
+        category: 'income',
+        type: 'income',
+        amount,
+        isConfirmed,
+        isCompleted: isReceived,
+        reflectedInBalance,
+        affectsBalance,
+        excludedReason: isReceived && reflectedInBalance ? '口座残高に反映済み' : undefined,
+        sourceType: 'income',
+        sourceId: inc.id,
+      });
+    }
+  }
+
+  return sortCashflowEvents(events);
+}
+
+/**
+ * 日付昇順に並べる。
+ * 同日の入出金順序が不明な場合は、安全側に「出金(expense)を先、入金(income)を後」に計算する。
+ */
+export function sortCashflowEvents(events: CashflowEvent[]): CashflowEvent[] {
+  return [...events].sort((a, b) => {
+    if (a.date !== b.date) return a.date.localeCompare(b.date);
+    if (a.type !== b.type) {
+      return a.type === 'expense' ? -1 : 1;
+    }
+    return a.uid.localeCompare(b.uid);
+  });
+}
+
+/**
+ * 残高推移・残高不足警告・自由に使える金額を計算するメイン関数
+ */
+export function calculateProjection(
+  data: AllFinancialData,
+  today: string,
+  extraEvents: CashflowEvent[] = [],
+  horizonMonths = 3
+): ProjectionResult {
+  const currentYM = toYearMonth(today);
+  const startYM = addMonths(currentYM, -1); // 前月分もカレンダー閲覧用に展開
+  const baseEvents = generateCashflowEvents(data, startYM, horizonMonths + 2);
+  const allEvents = sortCashflowEvents([...baseEvents, ...extraEvents]);
+
+  const currentBalance = data.settings.currentBalance ?? 0;
+  const minReserve = Math.max(0, data.settings.minReserveBalance || 0);
+
+  let runningBalance = currentBalance;
+  const projectedEvents: ProjectedEvent[] = [];
+  const shortfalls: ShortfallWarning[] = [];
+  const dailyEndingBalance: Record<string, number> = {};
+
+  // 今日より前の日付は現在残高に反映済みとみなす（ただし今日以降で未反映の予定のみ推移に反映）
+  // ※過去日でも「未払い・未反映」のまま残っている予定は、そのまま現在残高から差し引くべきか？
+  // ユーザー要件「現在残高と今後の入出金予定を日付順に計算」に従い、date >= today かつ affectsBalance === true を推移対象とする
+  for (const ev of allEvents) {
+    const isFutureOrToday = ev.date >= today;
+    const shouldApply = isFutureOrToday && ev.affectsBalance;
+    const balanceBefore = runningBalance;
+
+    if (shouldApply) {
+      runningBalance =
+        ev.type === 'income' ? runningBalance + ev.amount : runningBalance - ev.amount;
+    }
+
+    const isShortfall = shouldApply && ev.type === 'expense' && runningBalance < 0;
+
+    const proj: ProjectedEvent = {
+      ...ev,
+      balanceBefore,
+      balanceAfter: runningBalance,
+      isShortfall,
+    };
+    projectedEvents.push(proj);
+
+    if (isFutureOrToday) {
+      dailyEndingBalance[ev.date] = runningBalance;
+    }
+
+    if (isShortfall) {
+      const shortfallAmount = Math.abs(runningBalance);
+      shortfalls.push({
+        date: ev.date,
+        shortfallAmount,
+        projectedBalance: runningBalance,
+        causeEvent: proj,
+        requiredDeposit: shortfallAmount,
+        requiredDepositWithReserve: shortfallAmount + minReserve,
+      });
+    }
+  }
+
+  // 今月の入金予定総額・出金予定総額（カード経由の二重計上除外分は口座出金総額から除く）
+  const monthStart = getMonthStartDate(currentYM);
+  const monthEnd = getMonthEndDate(currentYM);
+
+  let monthIncomeTotal = 0;
+  let monthExpenseTotal = 0;
+  for (const ev of projectedEvents) {
+    if (ev.date < monthStart || ev.date > monthEnd) continue;
+    // カード経由固定費やペイディ合算済みの分割払いは二重計上防止のため除外
+    const isDuplicateExcluded =
+      ev.excludedReason !== undefined &&
+      !ev.excludedReason.includes('反映済み');
+    if (isDuplicateExcluded) continue;
+
+    if (ev.type === 'income') {
+      monthIncomeTotal += ev.amount;
+    } else {
+      monthExpenseTotal += ev.amount;
+    }
+  }
+
+  // 月末の予測残高（今月末時点の最終残高）
+  let monthEndBalance = currentBalance;
+  for (const ev of projectedEvents) {
+    if (ev.date >= today && ev.date <= monthEnd && ev.affectsBalance) {
+      monthEndBalance = ev.balanceAfter;
+    }
+  }
+
+  // 直近の次の引き落とし
+  const nextWithdrawal =
+    projectedEvents.find(
+      (ev) => ev.date >= today && ev.type === 'expense' && ev.affectsBalance && ev.amount > 0
+    ) ?? null;
+
+  // 次の給料日（今日以降の未反映の入金イベント）
+  const nextIncomeEvent =
+    projectedEvents.find(
+      (ev) => ev.date >= today && ev.type === 'income' && ev.affectsBalance && ev.amount > 0
+    ) ?? null;
+
+  // 自由に使える金額の計算（途中で残高不足が発生しない最小残高ベース）
+  // 1) 今月末までに使える金額
+  let minBalanceUntilMonthEnd = currentBalance;
+  for (const ev of projectedEvents) {
+    if (ev.date >= today && ev.date <= monthEnd && ev.affectsBalance) {
+      if (ev.balanceAfter < minBalanceUntilMonthEnd) {
+        minBalanceUntilMonthEnd = ev.balanceAfter;
+      }
+    }
+  }
+  const untilMonthEnd = Math.max(0, minBalanceUntilMonthEnd - minReserve);
+
+  // 2) 次の給料日までに使える金額（給料入金直前までの最小残高で判定し、途中ショートを防ぐ）
+  let untilNextPayday = untilMonthEnd;
+  let daysUntilNextPayday: number | null = null;
+  let dailyUntilNextPayday: number | null = null;
+
+  if (nextIncomeEvent) {
+    let minBeforePayday = currentBalance;
+    for (const ev of projectedEvents) {
+      if (ev.uid === nextIncomeEvent.uid) break; // 給料入金直前まで（同日の出金は先に計算済み）
+      if (ev.date >= today && ev.affectsBalance) {
+        if (ev.balanceAfter < minBeforePayday) {
+          minBeforePayday = ev.balanceAfter;
+        }
+      }
+    }
+    untilNextPayday = Math.max(0, minBeforePayday - minReserve);
+    daysUntilNextPayday = Math.max(1, diffDays(today, nextIncomeEvent.date));
+    dailyUntilNextPayday = Math.floor(untilNextPayday / daysUntilNextPayday);
+  } else {
+    const remainingDaysInMonth = Math.max(1, diffDays(today, monthEnd) + 1);
+    dailyUntilNextPayday = Math.floor(untilMonthEnd / remainingDaysInMonth);
+  }
+
+  const spendable: SpendableSummary = {
+    untilNextPayday,
+    untilMonthEnd,
+    dailyUntilNextPayday,
+    daysUntilNextPayday,
+    nextPaydayDate: nextIncomeEvent?.date ?? null,
+    nextPaydayAmount: nextIncomeEvent?.amount ?? null,
+    nextPaydayTitle: nextIncomeEvent?.title ?? null,
+    nextPaydayConfirmed: nextIncomeEvent?.isConfirmed ?? null,
+    minReserveBalance: minReserve,
+  };
+
+  return {
+    today,
+    currentBalance,
+    events: projectedEvents,
+    shortfalls,
+    firstShortfall: shortfalls[0] ?? null,
+    monthIncomeTotal,
+    monthExpenseTotal,
+    monthEndBalance,
+    nextWithdrawal,
+    spendable,
+    dailyEndingBalance,
+  };
+}
+
+/**
+ * クレジットカード利用シミュレーション（純粋関数：実データを一切変更しない）
+ */
+export function simulateCardPurchase(
+  data: AllFinancialData,
+  input: SimulationInput,
+  today: string
+): SimulationResult {
+  const card = data.cards.find((c) => c.id === input.cardId);
+  const cardName = card?.name ?? '選択カード';
+  const count = Math.max(1, Math.floor(input.installmentCount));
+  const totalAmount = Math.max(0, Math.round(input.amount));
+
+  const firstYM = toYearMonth(input.firstPaymentDate);
+  const paymentDay = Number(input.firstPaymentDate.split('-')[2]);
+
+  // 分割時の各月金額（端数は初回に加算、手数料は含まない概算）
+  const baseMonthly = Math.floor(totalAmount / count);
+  const remainder = totalAmount - baseMonthly * count;
+
+  const scheduledPaymentDates: { date: string; amount: number }[] = [];
+  const simulatedEvents: CashflowEvent[] = [];
+
+  for (let i = 0; i < count; i++) {
+    const ym = addMonths(firstYM, i);
+    const { year, month } = parseYearMonth(ym);
+    const dt = i === 0 ? input.firstPaymentDate : resolveDayInMonth(year, month, paymentDay);
+    const amt = i === 0 ? baseMonthly + remainder : baseMonthly;
+    scheduledPaymentDates.push({ date: dt, amount: amt });
+
+    simulatedEvents.push({
+      uid: `sim-purchase-${input.cardId}-${i}`,
+      date: dt,
+      yearMonth: ym,
+      title: `${cardName}（シミュレーション）`,
+      subtitle: count > 1 ? `${count}回払い（${i + 1}回目・手数料除く概算）` : '1回払いシミュレーション',
+      category: card?.kind === 'paidy' ? 'paidy' : 'card',
+      type: 'expense',
+      amount: amt,
+      isConfirmed: false,
+      isCompleted: false,
+      reflectedInBalance: false,
+      affectsBalance: true,
+      sourceType: 'cardBill',
+      sourceId: -1,
+      cardId: input.cardId,
+      isSimulated: true,
+    });
+  }
+
+  const horizonNeeded = Math.max(3, diffMonths(toYearMonth(today), addMonths(firstYM, count)) + 1);
+  const beforeProjection = calculateProjection(data, today, [], horizonNeeded);
+  const afterProjection = calculateProjection(data, today, simulatedEvents, horizonNeeded);
+
+  // 購入前の初回引き落とし月の請求額
+  const existingBill = data.cardBills.find(
+    (b) => b.cardId === input.cardId && b.yearMonth === firstYM
+  );
+  const beforeBillAmount = existingBill?.amount ?? 0;
+  const firstAddition = scheduledPaymentDates[0]?.amount ?? 0;
+  const afterBillAmount = beforeBillAmount + firstAddition;
+
+  // 初回引き落とし日終了時点の予測残高（購入前 vs 購入後）
+  const getBalanceAtDate = (proj: ProjectionResult, targetDate: string): number => {
+    let bal = proj.currentBalance;
+    for (const ev of proj.events) {
+      if (ev.date < proj.today) continue;
+      if (ev.date > targetDate) break;
+      if (ev.affectsBalance) {
+        bal = ev.balanceAfter;
+      }
+    }
+    return bal;
+  };
+
+  const beforeBalanceAfterPayment = getBalanceAtDate(beforeProjection, input.firstPaymentDate);
+  const afterBalanceAfterPayment = getBalanceAtDate(afterProjection, input.firstPaymentDate);
+
+  return {
+    cardName,
+    firstPaymentDate: input.firstPaymentDate,
+    firstPaymentYearMonth: firstYM,
+    monthlyAddition: firstAddition,
+    beforeBillAmount,
+    afterBillAmount,
+    beforeBalanceAfterPayment,
+    afterBalanceAfterPayment,
+    hasShortfall: afterProjection.shortfalls.length > 0,
+    firstShortfall: afterProjection.firstShortfall,
+    spendableBefore: beforeProjection.spendable,
+    spendableAfter: afterProjection.spendable,
+    spendableDiffMonthEnd:
+      afterProjection.spendable.untilMonthEnd - beforeProjection.spendable.untilMonthEnd,
+    spendableDiffNextPayday:
+      afterProjection.spendable.untilNextPayday - beforeProjection.spendable.untilNextPayday,
+    isInstallmentEstimate: count > 1,
+    scheduledPaymentDates,
+  };
+}

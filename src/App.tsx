@@ -1,0 +1,136 @@
+import React, { useState } from 'react';
+import {
+  Calculator,
+  Calendar,
+  CreditCard,
+  Home,
+  Settings,
+} from 'lucide-react';
+import { BalanceModal } from './components/BalanceModal';
+import { useFinancialData } from './hooks/useFinancialData';
+import { formatShortDate } from './logic/dateUtils';
+import { CalendarView } from './views/CalendarView';
+import { HomeView } from './views/HomeView';
+import { PaymentsView, type PaymentSubTab } from './views/PaymentsView';
+import { SettingsView } from './views/SettingsView';
+import { SimulationView } from './views/SimulationView';
+
+type TabKey = 'home' | 'calendar' | 'payments' | 'simulation' | 'settings';
+
+const TAB_TITLES: Record<TabKey, string> = {
+  home: '資金予定ノート',
+  calendar: 'カレンダー',
+  payments: '支払い・収入管理',
+  simulation: 'シミュレーション',
+  settings: '設定',
+};
+
+export const App: React.FC = () => {
+  const { today, data, projection } = useFinancialData();
+  const [activeTab, setActiveTab] = useState<TabKey>('home');
+  const [paymentsSubTab, setPaymentsSubTab] = useState<PaymentSubTab>('cards');
+  const [balanceModalOpen, setBalanceModalOpen] = useState(false);
+
+  const navigateToPayments = (sub: PaymentSubTab) => {
+    setPaymentsSubTab(sub);
+    setActiveTab('payments');
+  };
+
+  return (
+    <div className="app-shell">
+      <header className="app-header">
+        <div>
+          <h1 className="app-header-title">{TAB_TITLES[activeTab]}</h1>
+          <div className="app-header-sub">
+            今日 {formatShortDate(today)} ・ {data.settings.bankName}
+          </div>
+        </div>
+      </header>
+
+      <main className="app-main">
+        {activeTab === 'home' && (
+          <HomeView
+            data={data}
+            projection={projection}
+            onOpenBalanceModal={() => setBalanceModalOpen(true)}
+            onNavigateTab={setActiveTab}
+          />
+        )}
+        {activeTab === 'calendar' && <CalendarView data={data} projection={projection} />}
+        {activeTab === 'payments' && (
+          <PaymentsView
+            key={paymentsSubTab}
+            data={data}
+            today={today}
+            initialSubTab={paymentsSubTab}
+          />
+        )}
+        {activeTab === 'simulation' && (
+          <SimulationView
+            data={data}
+            today={today}
+            onGoToPayments={() => navigateToPayments('cards')}
+          />
+        )}
+        {activeTab === 'settings' && (
+          <SettingsView
+            data={data}
+            onOpenBalanceModal={() => setBalanceModalOpen(true)}
+            onNavigatePayments={navigateToPayments}
+          />
+        )}
+      </main>
+
+      <BalanceModal
+        open={balanceModalOpen}
+        settings={data.settings}
+        onClose={() => setBalanceModalOpen(false)}
+      />
+
+      <nav className="bottom-nav" aria-label="メインナビゲーション">
+        <button
+          type="button"
+          className={`nav-item ${activeTab === 'home' ? 'active' : ''}`}
+          onClick={() => setActiveTab('home')}
+        >
+          <Home size={20} />
+          <span>ホーム</span>
+        </button>
+        <button
+          type="button"
+          className={`nav-item ${activeTab === 'calendar' ? 'active' : ''}`}
+          onClick={() => setActiveTab('calendar')}
+        >
+          <Calendar size={20} />
+          <span>カレンダー</span>
+        </button>
+        <button
+          type="button"
+          className={`nav-item ${activeTab === 'payments' ? 'active' : ''}`}
+          onClick={() => setActiveTab('payments')}
+        >
+          <CreditCard size={20} />
+          <span>支払い</span>
+        </button>
+        <button
+          type="button"
+          className={`nav-item ${activeTab === 'simulation' ? 'active' : ''}`}
+          onClick={() => setActiveTab('simulation')}
+        >
+          <Calculator size={20} />
+          <span>シミュレーション</span>
+        </button>
+        <button
+          type="button"
+          className={`nav-item ${activeTab === 'settings' ? 'active' : ''}`}
+          onClick={() => setActiveTab('settings')}
+        >
+          <Settings size={20} />
+          <span>設定</span>
+        </button>
+      </nav>
+    </div>
+  );
+};
+
+export default App;
