@@ -13,6 +13,13 @@ export function getTodayJST(now: Date = new Date()): string {
   return formatter.format(now); // 'YYYY-MM-DD'
 }
 
+export function isoToDateJST(isoString: string | null): string | null {
+  if (!isoString) return null;
+  const date = new Date(isoString);
+  if (Number.isNaN(date.getTime())) return null;
+  return getTodayJST(date);
+}
+
 export function getNowISOJST(now: Date = new Date()): string {
   return now.toISOString();
 }
@@ -61,7 +68,7 @@ export function addMonths(yearMonth: string, offset: number): string {
   const { year, month } = parseYearMonth(yearMonth);
   const totalMonths = year * 12 + (month - 1) + offset;
   const nextYear = Math.floor(totalMonths / 12);
-  const nextMonth = ((totalMonths % 12) + 12) % 12 + 1;
+  const nextMonth = (((totalMonths % 12) + 12) % 12) + 1;
   return `${nextYear}-${pad2(nextMonth)}`;
 }
 
@@ -97,8 +104,7 @@ export function formatCurrency(amount: number, showSign = false): string {
 }
 
 export function formatShortDate(dateStr: string): string {
-  const [, m, d] = dateStr.split('-').map(Number);
-  const [y] = dateStr.split('-').map(Number);
+  const [y, m, d] = dateStr.split('-').map(Number);
   const dt = new Date(Date.UTC(y, m - 1, d));
   const weekdays = ['日', '月', '火', '水', '木', '金', '土'];
   const wd = weekdays[dt.getUTCDay()];
@@ -153,7 +159,6 @@ export function estimateFirstPaymentDate(
   let billingMonthOffset = paymentMonthOffset;
   if (closingDay !== null) {
     const actualClosingDay = Math.min(closingDay, getDaysInMonth(year, month));
-    // 締め日を過ぎていたら翌月締め扱い（引き落としも1か月後ろ倒し）
     if (purchaseDay > actualClosingDay) {
       billingMonthOffset += 1;
     }

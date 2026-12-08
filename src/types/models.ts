@@ -79,11 +79,13 @@ export interface FixedCostOverride {
 }
 
 export type IncomeFrequency = 'monthly' | 'once';
+export type IncomeAmountMode = 'per_month' | 'fixed';
 
 export interface IncomeSource {
   id?: number;
   sourceName: string;
-  amount: number;
+  amount: number; // amountMode==='per_month' の場合は 0（月ごとに incomeOverrides へ登録）
+  amountMode?: IncomeAmountMode; // 'per_month': シフト制（月ごとに金額登録・自動コピーなし）, 'fixed': 毎月固定額
   payDay: number; // 1-31
   frequency: IncomeFrequency;
   startDate: string; // 'YYYY-MM-DD'
@@ -209,4 +211,10 @@ export interface AllFinancialData {
   fixedCostOverrides: FixedCostOverride[];
   incomes: IncomeSource[];
   incomeOverrides: IncomeOverride[];
+}
+
+export interface AutoReflectResult {
+  appliedEvents: CashflowEvent[];
+  balanceDelta: number;
+  newBalance: number;
 }

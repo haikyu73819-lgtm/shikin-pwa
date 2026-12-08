@@ -1,6 +1,16 @@
 import { db, ensureInitialSettings, type ShikinDatabase } from './database';
-import { getNowISOJST, parseYearMonth, resolveDayInMonth } from '../logic/dateUtils';
+import { findDueEventsForAutoReflect, generateCashflowEvents } from '../logic/cashflow';
+import {
+  addMonths,
+  getNowISOJST,
+  getTodayJST,
+  parseYearMonth,
+  resolveDayInMonth,
+  toYearMonth,
+} from '../logic/dateUtils';
 import type {
+  AllFinancialData,
+  AutoReflectResult,
   CardBill,
   CreditCard,
   FixedCost,
@@ -9,19 +19,203 @@ import type {
   ThemeMode,
 } from '../types/models';
 
+async function loadAllData(database: ShikinDatabase): Promise<AllFinancialData> {
+  const settings = await ensureInitialSettings(database);
+  const [
+    cards,
+    cardBills,
+    installments,
+    fixedCosts,
+    fixedCostOverrides,
+    incomes,
+    incomeOverrides,
+  ] = await Promise.all([
+    database.cards.toArray(),
+    database.cardBills.toArray(),
+    database.installments.toArray(),
+    database.fixedCosts.toArray(),
+    database.fixedCostOverrides.toArray(),
+    database.incomes.toArray(),
+    database.incomeOverrides.toArray(),
+  ]);
+  return {
+    settings,
+    cards,
+    cardBills,
+    installments,
+    fixedCosts,
+    fixedCostOverrides,
+    incomes,
+    incomeOverrides,
+  };
+}
+
+/**
+ * 手動で銀行口座残高を更新する。
+ * markPastAsReflected=true（デフォルト）の場合、今日以前の未反映予定を
+ * 「残高反映済み」としてマークし、直後の自動反映による二重計上を防ぐ。
+ */
 export async function updateBankBalance(
   amount: number,
   bankName?: string,
-  database: ShikinDatabase = db
+  database: ShikinDatabase = db,
+  options?: { markPastAsReflected?: boolean; today?: string }
 ) {
-  const current = await ensureInitialSettings(database);
-  await database.settings.put({
-    ...current,
-    bankName: bankName ?? current.bankName,
-    currentBalance: Math.round(amount),
-    balanceUpdatedAt: getNowISOJST(),
-    onboardingDismissed: true,
-  });
+  const markPast = options?.markPastAsReflected ?? true;
+  const today = options?.today ?? getTodayJST();
+
+  await database.transaction(
+    'rw',
+    [
+      database.settings,
+      database.cards,
+      database.cardBills,
+      database.installments,
+      database.fixedCosts,
+      database.fixedCostOverrides,
+      database.incomes,
+      database.incomeOverrides,
+    ],
+    async () => {
+      const current = await ensureInitialSettings(database);
+      await database.settings.put({
+        ...current,
+        bankName: bankName ?? current.bankName,
+        currentBalance: Math.round(amount),
+        balanceUpdatedAt: getNowISOJST(),
+        onboardingDismissed: true,
+      });
+
+      if (markPast) {
+        const allData = await loadAllData(database);
+        const startYM = addMonths(toYearMonth(today), -2);
+        const events = generateCashflowEvents(allData, startYM, 4);
+        const pastOrTodayDue = events.filter(
+          (ev) => ev.date <= today && ev.affectsBalance && ev.amount > 0
+        );
+        for (const ev of pastOrTodayDue) {
+          await markEventReflectedInTx(ev, database);
+        }
+      }
+    }
+  );
+}
+
+async function markEventReflectedInTx(
+  ev: {
+    sourceType: 'income' | 'cardBill' | 'installment' | 'fixedCost';
+    sourceId: number;
+    yearMonth: string;
+    installmentIndex?: number;
+  },
+  database: ShikinDatabase
+) {
+  if (ev.sourceType === 'cardBill' && ev.sourceId > 0) {
+    await database.cardBills.update(ev.sourceId, {
+      isPaid: true,
+      reflectedInBalance: true,
+    });
+  } else if (ev.sourceType === 'fixedCost') {
+    const existing = await database.fixedCostOverrides
+      .where('[fixedCostId+yearMonth]')
+      .equals([ev.sourceId, ev.yearMonth])
+      .first();
+    if (existing && existing.id !== undefined) {
+      await database.fixedCostOverrides.update(existing.id, {
+        isPaid: true,
+        reflectedInBalance: true,
+      });
+    } else {
+      await database.fixedCostOverrides.add({
+        fixedCostId: ev.sourceId,
+        yearMonth: ev.yearMonth,
+        isPaid: true,
+        reflectedInBalance: true,
+      });
+    }
+  } else if (ev.sourceType === 'income') {
+    const existing = await database.incomeOverrides
+      .where('[incomeId+yearMonth]')
+      .equals([ev.sourceId, ev.yearMonth])
+      .first();
+    if (existing && existing.id !== undefined) {
+      await database.incomeOverrides.update(existing.id, {
+        isReceived: true,
+        reflectedInBalance: true,
+      });
+    } else {
+      await database.incomeOverrides.add({
+        incomeId: ev.sourceId,
+        yearMonth: ev.yearMonth,
+        isReceived: true,
+        reflectedInBalance: true,
+      });
+    }
+  } else if (ev.sourceType === 'installment' && ev.installmentIndex !== undefined) {
+    const plan = await database.installments.get(ev.sourceId);
+    if (plan && ev.installmentIndex > plan.paidCount) {
+      await database.installments.update(ev.sourceId, {
+        paidCount: Math.min(plan.totalCount, ev.installmentIndex),
+      });
+    }
+  }
+}
+
+/**
+ * 予定日当日（date <= today）に達した未反映の入出金を自動的に現在残高へ反映する。
+ * 概算（未確定）の予定もそのまま反映し、完了・残高反映済みフラグを立てて二重計上を防ぐ。
+ */
+export async function applyDueEventsToBalance(
+  today: string = getTodayJST(),
+  database: ShikinDatabase = db
+): Promise<AutoReflectResult> {
+  return database.transaction(
+    'rw',
+    [
+      database.settings,
+      database.cards,
+      database.cardBills,
+      database.installments,
+      database.fixedCosts,
+      database.fixedCostOverrides,
+      database.incomes,
+      database.incomeOverrides,
+    ],
+    async () => {
+      const allData = await loadAllData(database);
+      if (allData.settings.currentBalance === null) {
+        return { appliedEvents: [], balanceDelta: 0, newBalance: 0 };
+      }
+
+      const dueEvents = findDueEventsForAutoReflect(allData, today);
+      if (dueEvents.length === 0) {
+        return {
+          appliedEvents: [],
+          balanceDelta: 0,
+          newBalance: allData.settings.currentBalance,
+        };
+      }
+
+      let delta = 0;
+      for (const ev of dueEvents) {
+        delta += ev.type === 'income' ? ev.amount : -ev.amount;
+        await markEventReflectedInTx(ev, database);
+      }
+
+      const newBalance = allData.settings.currentBalance + delta;
+      await database.settings.put({
+        ...allData.settings,
+        currentBalance: newBalance,
+        balanceUpdatedAt: getNowISOJST(),
+      });
+
+      return {
+        appliedEvents: dueEvents,
+        balanceDelta: delta,
+        newBalance,
+      };
+    }
+  );
 }
 
 export async function updateSettingsFields(
@@ -63,17 +257,22 @@ export async function saveCard(
 }
 
 export async function deleteCard(cardId: number, database: ShikinDatabase = db) {
-  await database.transaction('rw', database.cards, database.cardBills, database.fixedCosts, async () => {
-    await database.cards.delete(cardId);
-    await database.cardBills.where('cardId').equals(cardId).delete();
-    // 紐づいていた固定費のcardIdをクリア
-    const linked = await database.fixedCosts.filter((f) => f.cardId === cardId).toArray();
-    for (const fc of linked) {
-      if (fc.id !== undefined) {
-        await database.fixedCosts.update(fc.id, { cardId: null });
+  await database.transaction(
+    'rw',
+    database.cards,
+    database.cardBills,
+    database.fixedCosts,
+    async () => {
+      await database.cards.delete(cardId);
+      await database.cardBills.where('cardId').equals(cardId).delete();
+      const linked = await database.fixedCosts.filter((f) => f.cardId === cardId).toArray();
+      for (const fc of linked) {
+        if (fc.id !== undefined) {
+          await database.fixedCosts.update(fc.id, { cardId: null });
+        }
       }
     }
-  });
+  );
 }
 
 export async function upsertCardBill(
@@ -165,9 +364,6 @@ export async function deleteFixedCost(fixedCostId: number, database: ShikinDatab
   });
 }
 
-/**
- * 固定費の編集：「今月のみ変更」または「今月以降すべて変更」
- */
 export async function editFixedCostWithScope(
   fixedCostId: number,
   targetYearMonth: string,
@@ -206,7 +402,6 @@ export async function editFixedCostWithScope(
       });
     }
   } else {
-    // 今月以降すべて変更：親レコードを更新し、対象月以降の未払いOverride金額・日付も同期
     await database.fixedCosts.update(fixedCostId, {
       amount: patch.amount,
       paymentDay: patch.paymentDay,
@@ -277,8 +472,67 @@ export async function deleteIncome(incomeId: number, database: ShikinDatabase = 
 }
 
 /**
- * 給料の編集：「今月のみ変更」または「今月以降すべて変更」
+ * シフト制バイト等の月別給料を登録・更新する
  */
+export async function upsertMonthlyIncome(
+  incomeId: number,
+  yearMonth: string,
+  entry: {
+    amount: number;
+    payDate: string;
+    isConfirmed: boolean;
+    isReceived: boolean;
+    reflectedInBalance: boolean;
+  },
+  database: ShikinDatabase = db
+) {
+  const existing = await database.incomeOverrides
+    .where('[incomeId+yearMonth]')
+    .equals([incomeId, yearMonth])
+    .first();
+
+  const payload = {
+    incomeId,
+    yearMonth,
+    amount: Math.max(0, Math.round(entry.amount)),
+    payDate: entry.payDate,
+    isConfirmed: entry.isConfirmed,
+    isReceived: entry.isReceived,
+    reflectedInBalance: entry.isReceived ? entry.reflectedInBalance : false,
+    isSkipped: false,
+  };
+
+  if (existing && existing.id !== undefined) {
+    await database.incomeOverrides.put({ ...existing, ...payload, id: existing.id });
+  } else {
+    await database.incomeOverrides.add(payload);
+  }
+}
+
+export async function toggleIncomeConfirmed(
+  incomeId: number,
+  yearMonth: string,
+  isConfirmed: boolean,
+  database: ShikinDatabase = db
+) {
+  const existing = await database.incomeOverrides
+    .where('[incomeId+yearMonth]')
+    .equals([incomeId, yearMonth])
+    .first();
+
+  if (existing && existing.id !== undefined) {
+    await database.incomeOverrides.update(existing.id, { isConfirmed });
+  } else {
+    await database.incomeOverrides.add({
+      incomeId,
+      yearMonth,
+      isConfirmed,
+      isReceived: false,
+      reflectedInBalance: false,
+    });
+  }
+}
+
 export async function editIncomeWithScope(
   incomeId: number,
   targetYearMonth: string,

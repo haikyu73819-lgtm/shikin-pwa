@@ -15,6 +15,7 @@ import {
   diffMonths,
   getMonthEndDate,
   getMonthStartDate,
+  isoToDateJST,
   parseYearMonth,
   resolveDayInMonth,
   toYearMonth,
@@ -50,6 +51,7 @@ export function getInstallmentMetrics(plan: InstallmentPlan) {
  * 2. クレジットカード経由の固定費 -> affectsBalance = false（カード請求額と二重計上しない）
  * 3. ペイディ合計請求額(includesInstallments=true)がある月のiPhone分割払い -> affectsBalance = false
  * 4. 完済済み分割払い -> 予定を生成しない
+ * 5. シフト制給料(amountMode==='per_month') -> 月ごとの金額が未登録の月は予定を生成しない
  */
 export function generateCashflowEvents(
   data: AllFinancialData,
@@ -113,11 +115,10 @@ export function generateCashflowEvents(
   for (const plan of data.installments) {
     if (plan.id === undefined) continue;
     const metrics = getInstallmentMetrics(plan);
-    // 完済後は今後の予定には反映しない（対象月内の過去支払済み分も不要ならスキップ、完済なら終了）
     if (metrics.isCompleted) continue;
 
     for (const ym of months) {
-      const idx = diffMonths(plan.startYearMonth, ym); // 0-based
+      const idx = diffMonths(plan.startYearMonth, ym);
       if (idx < 0 || idx >= plan.totalCount) continue;
 
       const installmentNumber = idx + 1;
@@ -125,12 +126,9 @@ export function generateCashflowEvents(
       const { year, month } = parseYearMonth(ym);
       const paymentDate = resolveDayInMonth(year, month, plan.paymentDay);
 
-      // 最終回の端数調整
       const isLast = installmentNumber === plan.totalCount;
       const prevTotal = plan.monthlyAmount * (plan.totalCount - 1);
-      const amount = isLast
-        ? Math.max(0, plan.totalAmount - prevTotal)
-        : plan.monthlyAmount;
+      const amount = isLast ? Math.max(0, plan.totalAmount - prevTotal) : plan.monthlyAmount;
 
       const includedInPaidyBill = paidyIncludesInstallmentsMonths.has(ym);
       const affectsBalance = !isPaid && !includedInPaidyBill;
@@ -200,7 +198,6 @@ export function generateCashflowEvents(
       const isCardMethod = fc.paymentMethod === 'card';
       const cardName = fc.cardId ? cardMap.get(fc.cardId)?.name : undefined;
 
-      // カード経由の固定費は銀行口座の直接引き落とし計算から除外（二重計上防止）
       const affectsBalance = !isCardMethod && !(isPaid && reflectedInBalance);
       let excludedReason: string | undefined;
       if (isCardMethod) {
@@ -245,6 +242,7 @@ export function generateCashflowEvents(
   for (const inc of data.incomes) {
     if (inc.id === undefined) continue;
     const startYM = toYearMonth(inc.startDate);
+    const isPerMonthShift = inc.frequency === 'monthly' && inc.amountMode === 'per_month';
 
     for (const ym of months) {
       if (ym < startYM) continue;
@@ -253,6 +251,11 @@ export function generateCashflowEvents(
 
       const ov = incomeOverrideMap.get(`${inc.id}:${ym}`);
       if (ov?.isSkipped) continue;
+
+      // シフト制（月ごとに金額入力）の場合、その月の金額が未登録なら予定を生成しない
+      if (isPerMonthShift && (ov === undefined || ov.amount === undefined)) {
+        continue;
+      }
 
       const { year, month } = parseYearMonth(ym);
       const defaultDate =
@@ -305,6 +308,33 @@ export function sortCashflowEvents(events: CashflowEvent[]): CashflowEvent[] {
 }
 
 /**
+ * 予定日当日（date <= today）に達し、まだ現在残高へ反映されていないイベントを抽出する。
+ * - 概算（未確定）のイベントも対象に含める
+ * - カード経由固定費・ペイディ合算済み分割払い・すでに残高反映済みの項目は affectsBalance===false のため除外
+ * - 現在残高が未登録（null）の場合は対象なし
+ * - 手動残高更新日（balanceUpdatedDate）より前の過去予定は二重計上防止のため除外
+ */
+export function findDueEventsForAutoReflect(
+  data: AllFinancialData,
+  today: string
+): CashflowEvent[] {
+  if (data.settings.currentBalance === null) return [];
+
+  const balanceUpdatedDate = isoToDateJST(data.settings.balanceUpdatedAt);
+  const currentYM = toYearMonth(today);
+  const startYM = addMonths(currentYM, -2);
+  const events = generateCashflowEvents(data, startYM, 4);
+
+  return events.filter((ev) => {
+    if (!ev.affectsBalance) return false;
+    if (ev.amount <= 0) return false;
+    if (ev.date > today) return false;
+    if (balanceUpdatedDate && ev.date < balanceUpdatedDate) return false;
+    return true;
+  });
+}
+
+/**
  * 残高推移・残高不足警告・自由に使える金額を計算するメイン関数
  */
 export function calculateProjection(
@@ -314,7 +344,7 @@ export function calculateProjection(
   horizonMonths = 3
 ): ProjectionResult {
   const currentYM = toYearMonth(today);
-  const startYM = addMonths(currentYM, -1); // 前月分もカレンダー閲覧用に展開
+  const startYM = addMonths(currentYM, -1);
   const baseEvents = generateCashflowEvents(data, startYM, horizonMonths + 2);
   const allEvents = sortCashflowEvents([...baseEvents, ...extraEvents]);
 
@@ -326,9 +356,6 @@ export function calculateProjection(
   const shortfalls: ShortfallWarning[] = [];
   const dailyEndingBalance: Record<string, number> = {};
 
-  // 今日より前の日付は現在残高に反映済みとみなす（ただし今日以降で未反映の予定のみ推移に反映）
-  // ※過去日でも「未払い・未反映」のまま残っている予定は、そのまま現在残高から差し引くべきか？
-  // ユーザー要件「現在残高と今後の入出金予定を日付順に計算」に従い、date >= today かつ affectsBalance === true を推移対象とする
   for (const ev of allEvents) {
     const isFutureOrToday = ev.date >= today;
     const shouldApply = isFutureOrToday && ev.affectsBalance;
@@ -366,7 +393,6 @@ export function calculateProjection(
     }
   }
 
-  // 今月の入金予定総額・出金予定総額（カード経由の二重計上除外分は口座出金総額から除く）
   const monthStart = getMonthStartDate(currentYM);
   const monthEnd = getMonthEndDate(currentYM);
 
@@ -374,10 +400,8 @@ export function calculateProjection(
   let monthExpenseTotal = 0;
   for (const ev of projectedEvents) {
     if (ev.date < monthStart || ev.date > monthEnd) continue;
-    // カード経由固定費やペイディ合算済みの分割払いは二重計上防止のため除外
     const isDuplicateExcluded =
-      ev.excludedReason !== undefined &&
-      !ev.excludedReason.includes('反映済み');
+      ev.excludedReason !== undefined && !ev.excludedReason.includes('反映済み');
     if (isDuplicateExcluded) continue;
 
     if (ev.type === 'income') {
@@ -387,7 +411,6 @@ export function calculateProjection(
     }
   }
 
-  // 月末の予測残高（今月末時点の最終残高）
   let monthEndBalance = currentBalance;
   for (const ev of projectedEvents) {
     if (ev.date >= today && ev.date <= monthEnd && ev.affectsBalance) {
@@ -395,20 +418,16 @@ export function calculateProjection(
     }
   }
 
-  // 直近の次の引き落とし
   const nextWithdrawal =
     projectedEvents.find(
       (ev) => ev.date >= today && ev.type === 'expense' && ev.affectsBalance && ev.amount > 0
     ) ?? null;
 
-  // 次の給料日（今日以降の未反映の入金イベント）
   const nextIncomeEvent =
     projectedEvents.find(
       (ev) => ev.date >= today && ev.type === 'income' && ev.affectsBalance && ev.amount > 0
     ) ?? null;
 
-  // 自由に使える金額の計算（途中で残高不足が発生しない最小残高ベース）
-  // 1) 今月末までに使える金額
   let minBalanceUntilMonthEnd = currentBalance;
   for (const ev of projectedEvents) {
     if (ev.date >= today && ev.date <= monthEnd && ev.affectsBalance) {
@@ -419,7 +438,6 @@ export function calculateProjection(
   }
   const untilMonthEnd = Math.max(0, minBalanceUntilMonthEnd - minReserve);
 
-  // 2) 次の給料日までに使える金額（給料入金直前までの最小残高で判定し、途中ショートを防ぐ）
   let untilNextPayday = untilMonthEnd;
   let daysUntilNextPayday: number | null = null;
   let dailyUntilNextPayday: number | null = null;
@@ -427,7 +445,7 @@ export function calculateProjection(
   if (nextIncomeEvent) {
     let minBeforePayday = currentBalance;
     for (const ev of projectedEvents) {
-      if (ev.uid === nextIncomeEvent.uid) break; // 給料入金直前まで（同日の出金は先に計算済み）
+      if (ev.uid === nextIncomeEvent.uid) break;
       if (ev.date >= today && ev.affectsBalance) {
         if (ev.balanceAfter < minBeforePayday) {
           minBeforePayday = ev.balanceAfter;
@@ -485,7 +503,6 @@ export function simulateCardPurchase(
   const firstYM = toYearMonth(input.firstPaymentDate);
   const paymentDay = Number(input.firstPaymentDate.split('-')[2]);
 
-  // 分割時の各月金額（端数は初回に加算、手数料は含まない概算）
   const baseMonthly = Math.floor(totalAmount / count);
   const remainder = totalAmount - baseMonthly * count;
 
@@ -504,7 +521,8 @@ export function simulateCardPurchase(
       date: dt,
       yearMonth: ym,
       title: `${cardName}（シミュレーション）`,
-      subtitle: count > 1 ? `${count}回払い（${i + 1}回目・手数料除く概算）` : '1回払いシミュレーション',
+      subtitle:
+        count > 1 ? `${count}回払い（${i + 1}回目・手数料除く概算）` : '1回払いシミュレーション',
       category: card?.kind === 'paidy' ? 'paidy' : 'card',
       type: 'expense',
       amount: amt,
@@ -523,7 +541,6 @@ export function simulateCardPurchase(
   const beforeProjection = calculateProjection(data, today, [], horizonNeeded);
   const afterProjection = calculateProjection(data, today, simulatedEvents, horizonNeeded);
 
-  // 購入前の初回引き落とし月の請求額
   const existingBill = data.cardBills.find(
     (b) => b.cardId === input.cardId && b.yearMonth === firstYM
   );
@@ -531,7 +548,6 @@ export function simulateCardPurchase(
   const firstAddition = scheduledPaymentDates[0]?.amount ?? 0;
   const afterBillAmount = beforeBillAmount + firstAddition;
 
-  // 初回引き落とし日終了時点の予測残高（購入前 vs 購入後）
   const getBalanceAtDate = (proj: ProjectionResult, targetDate: string): number => {
     let bal = proj.currentBalance;
     for (const ev of proj.events) {

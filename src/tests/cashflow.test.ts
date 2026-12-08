@@ -12,12 +12,14 @@ import {
 } from '../logic/dateUtils';
 import { DEFAULT_SETTINGS, ShikinDatabase, ensureInitialSettings } from '../db/database';
 import {
+  applyDueEventsToBalance,
   editFixedCostWithScope,
   saveCard,
   saveFixedCost,
   saveIncome,
   updateBankBalance,
   upsertCardBill,
+  upsertMonthlyIncome,
 } from '../db/actions';
 import type { AllFinancialData } from '../types/models';
 
@@ -60,11 +62,11 @@ describe('資金管理ロジック：残高計算・警告・二重計上防止�
       isPaid: false,
       reflectedInBalance: false,
     });
-    // 給料日は同日20日だが、安全側に出金を先に計算するため残高不足が検知される
     data.incomes.push({
       id: 100,
       sourceName: 'アルバイトの給料',
       amount: 80000,
+      amountMode: 'fixed',
       payDay: 20,
       frequency: 'monthly',
       startDate: '2026-12-01',
@@ -72,13 +74,12 @@ describe('資金管理ロジック：残高計算・警告・二重計上防止�
     });
 
     const proj = calculateProjection(data, '2026-12-08');
-    expect(proj.monthEndBalance).toBe(65000); // 月末残高はプラス
+    expect(proj.monthEndBalance).toBe(65000);
     expect(proj.firstShortfall).not.toBeNull();
     expect(proj.firstShortfall?.date).toBe('2026-12-20');
     expect(proj.firstShortfall?.shortfallAmount).toBe(15000);
     expect(proj.firstShortfall?.requiredDeposit).toBe(15000);
     expect(proj.firstShortfall?.causeEvent.title).toBe('PayPayカード（VISA）');
-    // 途中で不足するため、次の給料日まで自由に使える金額は0円
     expect(proj.spendable.untilNextPayday).toBe(0);
   });
 
@@ -98,7 +99,6 @@ describe('資金管理ロジック：残高計算・警告・二重計上防止�
       testDb
     );
 
-    // 今月のみ変更（2026-12を8000円に変更）
     await editFixedCostWithScope(
       fcId,
       '2026-12',
@@ -123,9 +123,8 @@ describe('資金管理ロジック：残高計算・警告・二重計上防止�
     const jan = events.find((e) => e.yearMonth === '2027-01' && e.sourceId === fcId);
 
     expect(dec?.amount).toBe(8000);
-    expect(jan?.amount).toBe(7000); // 翌月は元の7000円が自動反映
+    expect(jan?.amount).toBe(7000);
 
-    // 今月以降すべて変更（2027-01以降を9000円に変更）
     await editFixedCostWithScope(
       fcId,
       '2027-01',
@@ -174,7 +173,6 @@ describe('資金管理ロジック：残高計算・警告・二重計上防止�
       testDb
     );
 
-    // 請求額を確定金額へ更新
     await upsertCardBill(
       {
         cardId,
@@ -206,7 +204,7 @@ describe('資金管理ロジック：残高計算・警告・二重計上防止�
       startYearMonth: '2025-01',
       paymentDay: 10,
       totalCount: 24,
-      paidCount: 23, // 残り1回（2026-12が最終回）
+      paidCount: 23,
     });
 
     const metrics = getInstallmentMetrics(data.installments[0]);
@@ -215,12 +213,10 @@ describe('資金管理ロジック：残高計算・警告・二重計上防止�
     expect(metrics.endYearMonth).toBe('2026-12');
     expect(metrics.isCompleted).toBe(false);
 
-    // 2026-12は予定に含まれ、2027-01（完済後）は予定が生成されない
     const events = generateCashflowEvents(data, '2026-12', 2);
     expect(events.filter((e) => e.sourceType === 'installment')).toHaveLength(1);
     expect(events[0].yearMonth).toBe('2026-12');
 
-    // ペイディ合計請求（分割払い込み）を登録すると、分割払いは二重計上防止で affectsBalance=false になる
     data.cards.push({
       id: 2,
       name: 'ペイディ',
@@ -234,7 +230,7 @@ describe('資金管理ロジック：残高計算・警告・二重計上防止�
       id: 20,
       cardId: 2,
       yearMonth: '2026-12',
-      amount: 12000, // 5000円のiPhone分割を含む合計
+      amount: 12000,
       paymentDate: '2026-12-10',
       isConfirmed: true,
       isPaid: false,
@@ -243,10 +239,8 @@ describe('資金管理ロジック：残高計算・警告・二重計上防止�
     });
 
     const proj = calculateProjection(data, '2026-12-08');
-    // 100000 - 12000 = 88000（5000円が二重に引かれないこと）
     expect(proj.monthEndBalance).toBe(88000);
 
-    // 完済（paidCount === totalCount）後は予定を生成しない
     data.installments[0].paidCount = 24;
     const completedMetrics = getInstallmentMetrics(data.installments[0]);
     expect(completedMetrics.isCompleted).toBe(true);
@@ -274,11 +268,10 @@ describe('資金管理ロジック：残高計算・警告・二重計上防止�
       paymentDate: '2026-12-10',
       isConfirmed: true,
       isPaid: true,
-      reflectedInBalance: true, // すでに口座残高50000円に反映済み
+      reflectedInBalance: true,
     });
 
     const proj = calculateProjection(data, '2026-12-08');
-    // 二重に引かれず50000円のまま
     expect(proj.monthEndBalance).toBe(50000);
   });
 
@@ -303,7 +296,6 @@ describe('資金管理ロジック：残高計算・警告・二重計上防止�
       isPaid: false,
       reflectedInBalance: false,
     });
-    // povoをカード経由の固定費として登録
     data.fixedCosts.push({
       id: 50,
       name: 'povo',
@@ -317,7 +309,6 @@ describe('資金管理ロジック：残高計算・警告・二重計上防止�
     });
 
     const proj = calculateProjection(data, '2026-12-08');
-    // カード請求15000円のみ引かれ、povoの2700円は銀行から二重計上されない
     expect(proj.monthEndBalance).toBe(45000);
     const povoEvent = proj.events.find((e) => e.title === 'povo');
     expect(povoEvent?.affectsBalance).toBe(false);
@@ -326,11 +317,10 @@ describe('資金管理ロジック：残高計算・警告・二重計上防止�
 
   it('7. 月末・2月（うるう年含む）・年末の日付処理', () => {
     expect(resolveDayInMonth(2026, 2, 31)).toBe('2026-02-28');
-    expect(resolveDayInMonth(2028, 2, 31)).toBe('2028-02-29'); // うるう年
+    expect(resolveDayInMonth(2028, 2, 31)).toBe('2028-02-29');
     expect(resolveDayInMonth(2026, 4, 31)).toBe('2026-04-30');
     expect(addMonths('2026-12', 1)).toBe('2027-01');
     expect(addMonths('2027-01', -1)).toBe('2026-12');
-    // 12月の締め日超過購入が翌々月引き落としになるケース
     expect(estimateFirstPaymentDate('2026-12-20', 15, 10, 1)).toBe('2027-02-10');
   });
 
@@ -371,10 +361,9 @@ describe('資金管理ロジック：残高計算・警告・二重計上防止�
     );
 
     expect(sim.beforeBillAmount).toBe(10000);
-    expect(sim.afterBillAmount).toBe(30000); // 10000 + 20000
+    expect(sim.afterBillAmount).toBe(30000);
     expect(sim.isInstallmentEstimate).toBe(true);
-    expect(sim.hasShortfall).toBe(true); // 40000 - (10000+20000) - 20000 - 20000 < 0
-    // 実データは1ビットも変更されていないこと
+    expect(sim.hasShortfall).toBe(true);
     expect(JSON.stringify(data)).toBe(snapshotBefore);
   });
 
@@ -383,19 +372,18 @@ describe('資金管理ロジック：残高計算・警告・二重計上防止�
     const db1 = new ShikinDatabase(dbName);
     const initial = await ensureInitialSettings(db1);
 
-    // 初回起動時：架空の残高や支払日は登録されていないこと
     expect(initial.currentBalance).toBeNull();
     expect(await db1.cards.count()).toBe(0);
     expect(await db1.fixedCosts.count()).toBe(0);
     expect(await db1.incomes.count()).toBe(0);
 
-    // ユーザーが自分でデータを登録
-    await updateBankBalance(123456, '七十七銀行', db1);
+    await updateBankBalance(123456, '七十七銀行', db1, { today: '2026-12-08' });
     await saveIncome(
       {
         sourceName: 'アルバイトA',
-        amount: 65000,
-        payDay: 25,
+        amount: 0,
+        amountMode: 'per_month',
+        payDay: 10,
         frequency: 'monthly',
         startDate: '2026-12-01',
         isConfirmed: false,
@@ -404,7 +392,6 @@ describe('資金管理ロジック：残高計算・警告・二重計上防止�
     );
     db1.close();
 
-    // アプリ再起動を模擬（新しいインスタンスで同じDBを開く）
     const db2 = new ShikinDatabase(dbName);
     const settingsAfter = await db2.settings.get('main');
     const incomesAfter = await db2.incomes.toArray();
@@ -415,5 +402,159 @@ describe('資金管理ロジック：残高計算・警告・二重計上防止�
     expect(incomesAfter[0].sourceName).toBe('アルバイトA');
 
     await db2.delete();
+  });
+
+  it('10. シフト制バイト給料：給料日は毎月10日固定で、未登録の翌月へ金額を自動コピーしない', async () => {
+    const testDb = new ShikinDatabase(`TestDB_Shift_${Date.now()}`);
+    await ensureInitialSettings(testDb);
+    const incId = await saveIncome(
+      {
+        sourceName: 'アルバイトの給料',
+        amount: 0,
+        amountMode: 'per_month',
+        payDay: 10,
+        frequency: 'monthly',
+        startDate: '2026-12-01',
+        isConfirmed: false,
+      },
+      testDb
+    );
+
+    // 2026-12のみ給料53,000円（概算）を登録
+    await upsertMonthlyIncome(
+      incId,
+      '2026-12',
+      {
+        amount: 53000,
+        payDate: '2026-12-10',
+        isConfirmed: false,
+        isReceived: false,
+        reflectedInBalance: false,
+      },
+      testDb
+    );
+
+    const data: AllFinancialData = {
+      settings: (await testDb.settings.get('main'))!,
+      cards: [],
+      cardBills: [],
+      installments: [],
+      fixedCosts: [],
+      fixedCostOverrides: [],
+      incomes: await testDb.incomes.toArray(),
+      incomeOverrides: await testDb.incomeOverrides.toArray(),
+    };
+
+    const events = generateCashflowEvents(data, '2026-12', 3);
+    // 12月分だけ生成され、1月・2月へ勝手にコピーされないこと
+    expect(events).toHaveLength(1);
+    expect(events[0].date).toBe('2026-12-10');
+    expect(events[0].amount).toBe(53000);
+    expect(events[0].isConfirmed).toBe(false);
+
+    await testDb.delete();
+  });
+
+  it('11. 予定日当日の自動残高反映（概算も反映・二重計上防止・手動更新との共存）', async () => {
+    const testDb = new ShikinDatabase(`TestDB_AutoReflect_${Date.now()}`);
+    await ensureInitialSettings(testDb);
+
+    // 12/8時点で残高 10,670円 を登録
+    await testDb.settings.put({
+      ...DEFAULT_SETTINGS,
+      currentBalance: 10670,
+      balanceUpdatedAt: '2026-12-08T09:00:00.000Z', // JST 2026-12-08
+      onboardingDismissed: true,
+    });
+
+    // 12/10の概算バイト給料 +53,000円
+    const incId = await saveIncome(
+      {
+        sourceName: 'アルバイトの給料',
+        amount: 0,
+        amountMode: 'per_month',
+        payDay: 10,
+        frequency: 'monthly',
+        startDate: '2026-12-01',
+        isConfirmed: false,
+      },
+      testDb
+    );
+    await upsertMonthlyIncome(
+      incId,
+      '2026-12',
+      {
+        amount: 53000,
+        payDate: '2026-12-10',
+        isConfirmed: false, // 概算
+        isReceived: false,
+        reflectedInBalance: false,
+      },
+      testDb
+    );
+
+    // 12/10のカード引き落とし -15,000円
+    const cardId = await saveCard(
+      {
+        name: 'PayPayカード（VISA）',
+        kind: 'credit',
+        closingDay: 31,
+        paymentDay: 10,
+        paymentMonthOffset: 1,
+      },
+      testDb
+    );
+    await upsertCardBill(
+      {
+        cardId,
+        yearMonth: '2026-12',
+        amount: 15000,
+        paymentDate: '2026-12-10',
+        isConfirmed: true,
+        isPaid: false,
+        reflectedInBalance: false,
+      },
+      testDb
+    );
+
+    // 12/10のカード経由固定費（二重計上防止のため残高から引かれないこと）
+    await saveFixedCost(
+      {
+        name: 'povo',
+        amount: 2700,
+        paymentDay: 10,
+        paymentMethod: 'card',
+        cardId,
+        frequency: 'monthly',
+        startDate: '2026-12-01',
+        isConfirmed: true,
+      },
+      testDb
+    );
+
+    // 12/9時点ではまだ自動反映されない
+    const resBefore = await applyDueEventsToBalance('2026-12-09', testDb);
+    expect(resBefore.appliedEvents).toHaveLength(0);
+    expect((await testDb.settings.get('main'))?.currentBalance).toBe(10670);
+
+    // 12/10当日になると、概算給料(+53,000)とカード引落(-15,000)が自動反映され、カード経由固定費は除外される
+    const resOnDay = await applyDueEventsToBalance('2026-12-10', testDb);
+    expect(resOnDay.appliedEvents).toHaveLength(2);
+    expect(resOnDay.balanceDelta).toBe(38000);
+    expect(resOnDay.newBalance).toBe(48670);
+    expect((await testDb.settings.get('main'))?.currentBalance).toBe(48670);
+
+    // もう一度同日に実行しても二重反映されない
+    const resSecond = await applyDueEventsToBalance('2026-12-10', testDb);
+    expect(resSecond.appliedEvents).toHaveLength(0);
+    expect((await testDb.settings.get('main'))?.currentBalance).toBe(48670);
+
+    // 手動で残高を 50,000円 に上書き修正しても問題なく反映され、二重計上されない
+    await updateBankBalance(50000, '七十七銀行', testDb, { today: '2026-12-10' });
+    const resAfterManual = await applyDueEventsToBalance('2026-12-10', testDb);
+    expect(resAfterManual.appliedEvents).toHaveLength(0);
+    expect((await testDb.settings.get('main'))?.currentBalance).toBe(50000);
+
+    await testDb.delete();
   });
 });

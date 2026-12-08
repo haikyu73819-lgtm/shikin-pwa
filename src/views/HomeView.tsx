@@ -4,10 +4,12 @@ import {
   ArrowDownLeft,
   ArrowUpRight,
   CalendarClock,
+  CheckCircle2,
   Edit3,
   Plus,
   Sparkles,
   Wallet,
+  X,
 } from 'lucide-react';
 import { EventRow } from '../components/EventRow';
 import {
@@ -21,11 +23,18 @@ import {
   formatDateTimeJST,
   formatShortDate,
 } from '../logic/dateUtils';
-import type { AllFinancialData, ProjectedEvent, ProjectionResult } from '../types/models';
+import type {
+  AllFinancialData,
+  AutoReflectResult,
+  ProjectedEvent,
+  ProjectionResult,
+} from '../types/models';
 
 interface HomeViewProps {
   data: AllFinancialData;
   projection: ProjectionResult;
+  autoReflectedNotice: AutoReflectResult | null;
+  onDismissAutoReflectedNotice: () => void;
   onOpenBalanceModal: () => void;
   onNavigateTab: (tab: 'home' | 'calendar' | 'payments' | 'simulation' | 'settings') => void;
 }
@@ -33,6 +42,8 @@ interface HomeViewProps {
 export const HomeView: React.FC<HomeViewProps> = ({
   data,
   projection,
+  autoReflectedNotice,
+  onDismissAutoReflectedNotice,
   onOpenBalanceModal,
   onNavigateTab,
 }) => {
@@ -55,7 +66,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
     } else if (ev.sourceType === 'installment' && ev.installmentIndex !== undefined) {
       const targetPlan = data.installments.find((p) => p.id === ev.sourceId);
       if (targetPlan && targetPlan.id !== undefined) {
-        const nextCount = nextCompleted ? ev.installmentIndex : Math.max(0, ev.installmentIndex - 1);
+        const nextCount = nextCompleted
+          ? ev.installmentIndex
+          : Math.max(0, ev.installmentIndex - 1);
         await updateInstallmentPaidCount(targetPlan.id, nextCount);
       }
     }
@@ -63,6 +76,42 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
   return (
     <>
+      {/* 予定日当日の自動残高反映お知らせ */}
+      {autoReflectedNotice && autoReflectedNotice.appliedEvents.length > 0 && (
+        <div className="card card-accent" style={{ padding: 14 }}>
+          <div className="section-header" style={{ marginBottom: 6 }}>
+            <h2 className="section-title" style={{ fontSize: 14 }}>
+              <CheckCircle2 size={16} color="var(--income)" /> 予定日当日の入出金を残高へ自動反映しました
+            </h2>
+            <button
+              type="button"
+              className="icon-btn"
+              style={{ width: 28, height: 28 }}
+              aria-label="お知らせを閉じる"
+              onClick={onDismissAutoReflectedNotice}
+            >
+              <X size={15} />
+            </button>
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+            {autoReflectedNotice.appliedEvents.map((ev) => (
+              <div
+                key={ev.uid}
+                style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}
+              >
+                <span className="text-secondary">
+                  {formatShortDate(ev.date)} {ev.title}
+                  {!ev.isConfirmed ? '（概算）' : ''}
+                </span>
+                <strong className={ev.type === 'income' ? 'text-income' : 'text-expense'}>
+                  {formatCurrency(ev.type === 'income' ? ev.amount : -ev.amount, true)}
+                </strong>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* 初回未設定時のオンボーディング案内 */}
       {!hasBalance && (
         <div className="card card-accent">
@@ -132,7 +181,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
       <div className="card card-accent">
         <div className="section-header" style={{ marginBottom: 4 }}>
           <span className="stat-label" style={{ fontSize: 13 }}>
-            {settings.bankName}（実際の現在残高）
+            {settings.bankName}（現在残高）
           </span>
           <button type="button" className="btn btn-secondary btn-sm" onClick={onOpenBalanceModal}>
             <Edit3 size={13} /> 残高を更新
@@ -157,11 +206,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
           <span>最終更新：{formatDateTimeJST(settings.balanceUpdatedAt)}</span>
           <span>
             月末予測残高：
-            <strong
-              className={
-                projection.monthEndBalance < 0 ? 'text-danger' : 'text-primary'
-              }
-            >
+            <strong className={projection.monthEndBalance < 0 ? 'text-danger' : 'text-primary'}>
               {formatCurrency(projection.monthEndBalance)}
             </strong>
           </span>
@@ -298,11 +343,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </div>
           <div className="stat-tile">
             <span className="stat-label">月末予測残高</span>
-            <span
-              className={`amount-sm ${
-                projection.monthEndBalance < 0 ? 'text-danger' : ''
-              }`}
-            >
+            <span className={`amount-sm ${projection.monthEndBalance < 0 ? 'text-danger' : ''}`}>
               {hasBalance ? formatCurrency(projection.monthEndBalance) : '—'}
             </span>
           </div>

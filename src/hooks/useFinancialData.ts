@@ -1,14 +1,14 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
+import { applyDueEventsToBalance } from '../db/actions';
 import { db, DEFAULT_SETTINGS, ensureInitialSettings } from '../db/database';
 import { calculateProjection } from '../logic/cashflow';
 import { getTodayJST } from '../logic/dateUtils';
-import type { AllFinancialData } from '../types/models';
+import type { AllFinancialData, AutoReflectResult } from '../types/models';
 
 export function useFinancialData() {
-  useEffect(() => {
-    ensureInitialSettings().catch(console.error);
-  }, []);
+  const [autoReflectedNotice, setAutoReflectedNotice] = useState<AutoReflectResult | null>(null);
+  const reflectingRef = useRef(false);
 
   const settings = useLiveQuery(() => db.settings.get('main'), []) ?? DEFAULT_SETTINGS;
   const cards = useLiveQuery(() => db.cards.toArray(), []) ?? [];
@@ -19,10 +19,45 @@ export function useFinancialData() {
   const incomes = useLiveQuery(() => db.incomes.toArray(), []) ?? [];
   const incomeOverrides = useLiveQuery(() => db.incomeOverrides.toArray(), []) ?? [];
 
-  const isLoaded = useLiveQuery(async () => {
-    const s = await db.settings.get('main');
-    return s !== undefined;
-  }, []) ?? false;
+  const isLoaded =
+    useLiveQuery(async () => {
+      const s = await db.settings.get('main');
+      return s !== undefined;
+    }, []) ?? false;
+
+  const today = getTodayJST();
+
+  // 初回設定の保証＋予定日当日の入出金を現在残高へ自動反映
+  useEffect(() => {
+    let cancelled = false;
+    const run = async () => {
+      await ensureInitialSettings();
+      if (reflectingRef.current) return;
+      reflectingRef.current = true;
+      try {
+        const res = await applyDueEventsToBalance(today);
+        if (!cancelled && res.appliedEvents.length > 0) {
+          setAutoReflectedNotice(res);
+        }
+      } catch (err) {
+        console.error(err);
+      } finally {
+        reflectingRef.current = false;
+      }
+    };
+    run();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    today,
+    settings.currentBalance,
+    cardBills.length,
+    fixedCosts.length,
+    incomes.length,
+    incomeOverrides.length,
+    installments.length,
+  ]);
 
   const data: AllFinancialData = useMemo(
     () => ({
@@ -46,8 +81,6 @@ export function useFinancialData() {
       incomeOverrides,
     ]
   );
-
-  const today = getTodayJST();
 
   const projection = useMemo(() => calculateProjection(data, today), [data, today]);
 
@@ -73,5 +106,7 @@ export function useFinancialData() {
     today,
     data,
     projection,
+    autoReflectedNotice,
+    dismissAutoReflectedNotice: () => setAutoReflectedNotice(null),
   };
 }

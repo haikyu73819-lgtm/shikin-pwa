@@ -24,7 +24,6 @@ import {
   deleteIncome,
   deleteInstallment,
   editFixedCostWithScope,
-  editIncomeWithScope,
   saveCard,
   saveFixedCost,
   saveIncome,
@@ -32,9 +31,11 @@ import {
   toggleCardBillConfirmed,
   toggleCardBillPaid,
   toggleFixedCostPaid,
+  toggleIncomeConfirmed,
   toggleIncomeReceived,
   updateInstallmentPaidCount,
   upsertCardBill,
+  upsertMonthlyIncome,
 } from '../db/actions';
 import { getInstallmentMetrics } from '../logic/cashflow';
 import {
@@ -53,7 +54,9 @@ import type {
   FixedCost,
   FixedCostFrequency,
   FixedCostPaymentMethod,
+  IncomeAmountMode,
   IncomeFrequency,
+  IncomeOverride,
   IncomeSource,
   InstallmentPlan,
 } from '../types/models';
@@ -119,24 +122,33 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
   const [fcEndDate, setFcEndDate] = useState('');
   const [fcConfirmed, setFcConfirmed] = useState(true);
 
-  // --- 給料・臨時収入モーダル ---
+  // --- 給料先（基本情報）・臨時収入モーダル ---
   const [incModalOpen, setIncModalOpen] = useState(false);
   const [editingInc, setEditingInc] = useState<IncomeSource | null>(null);
-  const [incScope, setIncScope] = useState<'this_month_only' | 'this_and_future'>('this_and_future');
   const [incName, setIncName] = useState('');
   const [incAmount, setIncAmount] = useState('');
-  const [incPayDay, setIncPayDay] = useState('25');
+  const [incAmountMode, setIncAmountMode] = useState<IncomeAmountMode>('per_month');
+  const [incPayDay, setIncPayDay] = useState('10');
   const [incFreq, setIncFreq] = useState<IncomeFrequency>('monthly');
   const [incStartDate, setIncStartDate] = useState(today);
   const [incEndDate, setIncEndDate] = useState('');
   const [incConfirmed, setIncConfirmed] = useState(false);
+
+  // --- 月別給料額登録モーダル（シフト制対応） ---
+  const [monthlyIncModalOpen, setMonthlyIncModalOpen] = useState(false);
+  const [monthlyIncTarget, setMonthlyIncTarget] = useState<IncomeSource | null>(null);
+  const [monthlyIncAmount, setMonthlyIncAmount] = useState('');
+  const [monthlyIncDate, setMonthlyIncDate] = useState('');
+  const [monthlyIncConfirmed, setMonthlyIncConfirmed] = useState(false);
+  const [monthlyIncReceived, setMonthlyIncReceived] = useState(false);
+  const [monthlyIncReflected, setMonthlyIncReflected] = useState(true);
 
   // --- カード操作 ---
   const openNewCardModal = (presetName = '', presetKind: CardKind = 'credit') => {
     setEditingCardId(undefined);
     setCardName(presetName);
     setCardKind(presetKind);
-    setClosingDay(presetKind === 'paidy' ? '31' : '31');
+    setClosingDay('31');
     setPaymentDay(presetKind === 'paidy' ? '10' : '27');
     setPaymentOffset(1);
     setCardModalOpen(true);
@@ -197,7 +209,10 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
   };
 
   // --- 分割払い操作 ---
-  const openNewInstModal = (productName = '', providerName = 'ペイディあと払いプランApple専用') => {
+  const openNewInstModal = (
+    productName = '',
+    providerName = 'ペイディあと払いプランApple専用'
+  ) => {
     setEditingInstId(undefined);
     setInstProduct(productName);
     setInstProvider(providerName);
@@ -336,79 +351,86 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
     setFcModalOpen(false);
   };
 
-  // --- 給料操作 ---
+  // --- 給料先・臨時収入操作 ---
   const openNewIncModal = (name = '', freq: IncomeFrequency = 'monthly') => {
     setEditingInc(null);
-    setIncScope('this_and_future');
     setIncName(name);
     setIncAmount('');
-    setIncPayDay('25');
+    setIncAmountMode('per_month'); // シフト制をデフォルト
+    setIncPayDay('10');
     setIncFreq(freq);
-    setIncStartDate(today);
+    setIncStartDate(`${toYearMonth(today)}-01`);
     setIncEndDate('');
     setIncConfirmed(false);
     setIncModalOpen(true);
   };
 
   const openEditIncModal = (inc: IncomeSource) => {
-    const ov = data.incomeOverrides.find(
-      (o) => o.incomeId === inc.id && o.yearMonth === targetYM
-    );
     setEditingInc(inc);
-    setIncScope('this_month_only');
     setIncName(inc.sourceName);
-    setIncAmount(String(ov?.amount ?? inc.amount));
-    setIncPayDay(String(ov?.payDate ? Number(ov.payDate.split('-')[2]) : inc.payDay));
+    setIncAmount(inc.amount > 0 ? String(inc.amount) : '');
+    setIncAmountMode(inc.amountMode ?? (inc.frequency === 'monthly' ? 'fixed' : 'per_month'));
+    setIncPayDay(String(inc.payDay));
     setIncFreq(inc.frequency);
     setIncStartDate(inc.startDate);
     setIncEndDate(inc.endDate ?? '');
-    setIncConfirmed(ov?.isConfirmed ?? inc.isConfirmed);
+    setIncConfirmed(inc.isConfirmed);
     setIncModalOpen(true);
   };
 
   const handleSaveInc = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!incName.trim()) return;
-    const amount = Math.max(0, Math.round(Number(incAmount) || 0));
-    const payDay = Math.max(1, Math.min(31, Number(incPayDay) || 25));
+    const isPerMonth = incFreq === 'monthly' && incAmountMode === 'per_month';
+    const amount = isPerMonth ? 0 : Math.max(0, Math.round(Number(incAmount) || 0));
+    const payDay = Math.max(1, Math.min(31, Number(incPayDay) || 10));
 
-    if (editingInc && editingInc.id !== undefined && editingInc.frequency === 'monthly') {
-      if (incScope === 'this_month_only') {
-        await editIncomeWithScope(editingInc.id, targetYM, 'this_month_only', {
-          amount,
-          payDay,
-          isConfirmed: incConfirmed,
-        });
-      } else {
-        await saveIncome({
-          ...editingInc,
-          sourceName: incName.trim(),
-          amount,
-          payDay,
-          frequency: incFreq,
-          startDate: incStartDate,
-          endDate: incEndDate || null,
-          isConfirmed: incConfirmed,
-        });
-        await editIncomeWithScope(editingInc.id, targetYM, 'this_and_future', {
-          amount,
-          payDay,
-          isConfirmed: incConfirmed,
-        });
-      }
-    } else {
-      await saveIncome({
-        id: editingInc?.id,
-        sourceName: incName.trim(),
-        amount,
-        payDay,
-        frequency: incFreq,
-        startDate: incStartDate,
-        endDate: incEndDate || null,
-        isConfirmed: incConfirmed,
-      });
-    }
+    await saveIncome({
+      id: editingInc?.id,
+      sourceName: incName.trim(),
+      amount,
+      amountMode: incFreq === 'monthly' ? incAmountMode : undefined,
+      payDay,
+      frequency: incFreq,
+      startDate: incStartDate,
+      endDate: incEndDate || null,
+      isConfirmed: incConfirmed,
+    });
     setIncModalOpen(false);
+  };
+
+  const openMonthlyIncModal = (inc: IncomeSource, existing?: IncomeOverride) => {
+    const { year, month } = parseYearMonth(targetYM);
+    const defaultDt =
+      inc.frequency === 'once' ? inc.startDate : resolveDayInMonth(year, month, inc.payDay);
+    const currentAmount =
+      existing?.amount !== undefined
+        ? String(existing.amount)
+        : inc.amountMode === 'per_month'
+          ? ''
+          : String(inc.amount);
+
+    setMonthlyIncTarget(inc);
+    setMonthlyIncAmount(currentAmount);
+    setMonthlyIncDate(existing?.payDate ?? defaultDt);
+    setMonthlyIncConfirmed(existing?.isConfirmed ?? inc.isConfirmed);
+    setMonthlyIncReceived(existing?.isReceived ?? false);
+    setMonthlyIncReflected(existing?.reflectedInBalance ?? true);
+    setMonthlyIncModalOpen(true);
+  };
+
+  const handleSaveMonthlyInc = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!monthlyIncTarget || monthlyIncTarget.id === undefined) return;
+    const amt = Math.max(0, Math.round(Number(monthlyIncAmount) || 0));
+    await upsertMonthlyIncome(monthlyIncTarget.id, targetYM, {
+      amount: amt,
+      payDate: monthlyIncDate,
+      isConfirmed: monthlyIncConfirmed,
+      isReceived: monthlyIncReceived,
+      reflectedInBalance: monthlyIncReceived ? monthlyIncReflected : false,
+    });
+    setMonthlyIncModalOpen(false);
   };
 
   return (
@@ -543,7 +565,9 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
                         <div>
                           <div style={{ fontWeight: 700, fontSize: 15 }}>{card.name}</div>
                           <div className="text-secondary" style={{ fontSize: 11 }}>
-                            {card.closingDay ? `${card.closingDay === 31 ? '月末' : `${card.closingDay}日`}締め` : '締め日未設定'}
+                            {card.closingDay
+                              ? `${card.closingDay === 31 ? '月末' : `${card.closingDay}日`}締め`
+                              : '締め日未設定'}
                             {' ／ '}
                             {card.paymentDay === 31 ? '月末' : `${card.paymentDay}日`}引き落とし
                           </div>
@@ -780,10 +804,7 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
                         <strong>{m.progressPercent}%</strong>
                       </div>
                       <div className="progress-track">
-                        <div
-                          className="progress-fill"
-                          style={{ width: `${m.progressPercent}%` }}
-                        />
+                        <div className="progress-fill" style={{ width: `${m.progressPercent}%` }} />
                       </div>
                     </div>
 
@@ -970,26 +991,203 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
         </>
       )}
 
-      {/* === 4. アルバイト給料・臨時収入 === */}
+      {/* === 4. アルバイト給料・臨時収入（シフト制対応） === */}
       {subTab === 'income' && (
-        <div className="card">
-          <div className="section-header">
-            <h2 className="section-title">
-              <Wallet size={16} color="var(--income)" /> 給料・臨時収入
-            </h2>
-            <button
-              type="button"
-              className="btn btn-primary btn-sm"
-              onClick={() => openNewIncModal()}
-            >
-              <Plus size={14} /> 追加
-            </button>
+        <>
+          <div className="card">
+            <div className="section-header">
+              <h2 className="section-title">
+                <Wallet size={16} color="var(--income)" /> 給料・臨時収入
+              </h2>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => openNewIncModal()}
+              >
+                <Plus size={14} /> 追加
+              </button>
+            </div>
+
+            {data.incomes.length === 0 ? (
+              <div className="empty-state">
+                バイト先と給料日（例：毎月10日）を登録し、毎月の給料額を月ごとに個別入力できます。
+                <div className="chip-row" style={{ justifyContent: 'center', marginTop: 12 }}>
+                  {INCOME_PRESETS.map((p) => (
+                    <button
+                      key={p.sourceName}
+                      type="button"
+                      className="chip"
+                      onClick={() => openNewIncModal(p.sourceName, p.frequency)}
+                    >
+                      <Plus size={12} /> {p.sourceName}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <div className="event-list">
+                {data.incomes.map((inc) => {
+                  const ov = data.incomeOverrides.find(
+                    (o) => o.incomeId === inc.id && o.yearMonth === targetYM
+                  );
+                  const isPerMonth = inc.frequency === 'monthly' && inc.amountMode === 'per_month';
+                  const hasEntryForMonth =
+                    inc.frequency === 'once'
+                      ? toYearMonth(inc.startDate) === targetYM
+                      : isPerMonth
+                        ? ov !== undefined && ov.amount !== undefined
+                        : true;
+
+                  const amount = ov?.amount ?? inc.amount;
+                  const isConfirmed = ov?.isConfirmed ?? inc.isConfirmed;
+                  const isReceived = ov?.isReceived ?? false;
+
+                  return (
+                    <div
+                      key={inc.id}
+                      style={{
+                        padding: 14,
+                        borderRadius: 14,
+                        background: 'var(--bg-subtle)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 10,
+                      }}
+                    >
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 8,
+                        }}
+                      >
+                        <div>
+                          <div style={{ fontWeight: 700, fontSize: 15 }}>{inc.sourceName}</div>
+                          <div className="text-secondary" style={{ fontSize: 11 }}>
+                            {inc.frequency === 'monthly'
+                              ? `毎月${inc.payDay === 31 ? '月末' : `${inc.payDay}日`}払い・${
+                                  isPerMonth ? 'シフト制（月ごと入力）' : '毎月固定額'
+                                }`
+                              : `臨時収入（${inc.startDate}）`}
+                          </div>
+                        </div>
+                        <div style={{ display: 'flex', gap: 6 }}>
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            aria-label="給料先の設定を編集"
+                            onClick={() => openEditIncModal(inc)}
+                          >
+                            <Edit3 size={15} />
+                          </button>
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            aria-label="収入を削除"
+                            onClick={() => inc.id && deleteIncome(inc.id)}
+                          >
+                            <Trash2 size={15} color="var(--expense)" />
+                          </button>
+                        </div>
+                      </div>
+
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 8,
+                          background: 'var(--bg-card)',
+                          padding: '10px 12px',
+                          borderRadius: 12,
+                        }}
+                      >
+                        <div>
+                          <div className="text-muted" style={{ fontSize: 11 }}>
+                            {formatYearMonthJP(targetYM)} の給料・入金額
+                          </div>
+                          {hasEntryForMonth ? (
+                            <div
+                              className={`amount-lg ${
+                                isConfirmed ? 'text-income' : 'text-tentative'
+                              }`}
+                            >
+                              {formatCurrency(amount, true)}
+                            </div>
+                          ) : (
+                            <div className="text-muted" style={{ fontSize: 14, fontWeight: 600 }}>
+                              未登録（自動コピーなし）
+                            </div>
+                          )}
+
+                          {hasEntryForMonth && (
+                            <div className="chip-row" style={{ marginTop: 4 }}>
+                              <span
+                                className={`badge ${
+                                  isConfirmed ? 'badge-accent' : 'badge-tentative'
+                                }`}
+                              >
+                                {isConfirmed ? '確定' : '概算'}
+                              </span>
+                              <span
+                                className={`badge ${
+                                  isReceived ? 'badge-income' : 'badge-tentative'
+                                }`}
+                              >
+                                {isReceived ? '入金済' : '入金予定'}
+                              </span>
+                            </div>
+                          )}
+                        </div>
+
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            onClick={() => openMonthlyIncModal(inc, ov)}
+                          >
+                            {hasEntryForMonth ? '金額を編集' : '給料を登録'}
+                          </button>
+                          {hasEntryForMonth && inc.id !== undefined && (
+                            <div style={{ display: 'flex', gap: 4 }}>
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                style={{ flex: 1, padding: '0 8px' }}
+                                onClick={() =>
+                                  toggleIncomeConfirmed(inc.id!, targetYM, !isConfirmed)
+                                }
+                              >
+                                {isConfirmed ? '概算へ' : '確定へ'}
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                style={{ flex: 1, padding: '0 8px' }}
+                                onClick={() =>
+                                  toggleIncomeReceived(inc.id!, targetYM, !isReceived, !isReceived)
+                                }
+                              >
+                                {isReceived ? '未入金へ' : '済へ'}
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
-          {data.incomes.length === 0 ? (
-            <div className="empty-state">
-              複数のアルバイト先や臨時収入を登録できます。
-              <div className="chip-row" style={{ justifyContent: 'center', marginTop: 12 }}>
+          {data.incomes.length > 0 && (
+            <div className="card" style={{ padding: 14 }}>
+              <div className="stat-label" style={{ marginBottom: 8 }}>
+                候補から素早く追加
+              </div>
+              <div className="chip-row">
                 {INCOME_PRESETS.map((p) => (
                   <button
                     key={p.sourceName}
@@ -1002,103 +1200,8 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
                 ))}
               </div>
             </div>
-          ) : (
-            <div className="event-list">
-              {data.incomes.map((inc) => {
-                const ov = data.incomeOverrides.find(
-                  (o) => o.incomeId === inc.id && o.yearMonth === targetYM
-                );
-                const amount = ov?.amount ?? inc.amount;
-                const isConfirmed = ov?.isConfirmed ?? inc.isConfirmed;
-                const isReceived = ov?.isReceived ?? false;
-
-                return (
-                  <div
-                    key={inc.id}
-                    style={{
-                      padding: 12,
-                      borderRadius: 14,
-                      background: 'var(--bg-subtle)',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: 8,
-                    }}
-                  >
-                    <div
-                      style={{
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        alignItems: 'center',
-                        gap: 8,
-                      }}
-                    >
-                      <div>
-                        <div style={{ fontWeight: 700 }}>{inc.sourceName}</div>
-                        <div className="event-meta" style={{ marginTop: 2 }}>
-                          <span>
-                            {inc.frequency === 'monthly'
-                              ? `毎月${inc.payDay === 31 ? '月末' : `${inc.payDay}日`}`
-                              : `単発（${inc.startDate}）`}
-                          </span>
-                          <span
-                            className={`badge ${
-                              isConfirmed ? 'badge-accent' : 'badge-tentative'
-                            }`}
-                          >
-                            {isConfirmed ? '確定' : '概算'}
-                          </span>
-                          <span
-                            className={`badge ${
-                              isReceived ? 'badge-income' : 'badge-tentative'
-                            }`}
-                          >
-                            {isReceived ? '入金済' : '入金予定'}
-                          </span>
-                        </div>
-                      </div>
-                      <div
-                        className={`amount-md ${
-                          isConfirmed ? 'text-income' : 'text-tentative'
-                        }`}
-                      >
-                        {formatCurrency(amount, true)}
-                      </div>
-                    </div>
-
-                    <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
-                      {inc.id !== undefined && (
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-sm"
-                          onClick={() =>
-                            toggleIncomeReceived(inc.id!, targetYM, !isReceived, !isReceived)
-                          }
-                        >
-                          {isReceived ? '入金済（解除）' : '今月を入金済へ'}
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        onClick={() => openEditIncModal(inc)}
-                      >
-                        <Edit3 size={13} /> 編集
-                      </button>
-                      <button
-                        type="button"
-                        className="icon-btn"
-                        aria-label="収入を削除"
-                        onClick={() => inc.id && deleteIncome(inc.id)}
-                      >
-                        <Trash2 size={15} color="var(--expense)" />
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
           )}
-        </div>
+        </>
       )}
 
       {/* --- モーダル：カード登録・編集 --- */}
@@ -1646,35 +1749,13 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
         </form>
       </BottomSheet>
 
-      {/* --- モーダル：給料・臨時収入 --- */}
+      {/* --- モーダル：給料先（基本情報）・臨時収入の登録・編集 --- */}
       <BottomSheet
         open={incModalOpen}
-        title={editingInc ? '給料・収入を編集' : '給料・臨時収入を追加'}
+        title={editingInc ? '給料先・収入設定を編集' : '給料先・臨時収入を追加'}
         onClose={() => setIncModalOpen(false)}
       >
         <form onSubmit={handleSaveInc}>
-          {editingInc && editingInc.frequency === 'monthly' && (
-            <div className="form-group">
-              <span className="form-label">変更の適用範囲</span>
-              <div className="segmented">
-                <button
-                  type="button"
-                  className={`segmented-btn ${incScope === 'this_month_only' ? 'active' : ''}`}
-                  onClick={() => setIncScope('this_month_only')}
-                >
-                  {formatYearMonthJP(targetYM)}のみ変更
-                </button>
-                <button
-                  type="button"
-                  className={`segmented-btn ${incScope === 'this_and_future' ? 'active' : ''}`}
-                  onClick={() => setIncScope('this_and_future')}
-                >
-                  今月以降すべて変更
-                </button>
-              </div>
-            </div>
-          )}
-
           <div className="form-group">
             <label className="form-label" htmlFor="inc-name">
               アルバイト先・収入名
@@ -1689,84 +1770,175 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
             />
           </div>
 
-          <div className="grid-2">
-            <div className="form-group">
-              <label className="form-label" htmlFor="inc-amount">
-                金額（円）
-              </label>
-              <input
-                id="inc-amount"
-                className="form-input"
-                type="number"
-                inputMode="numeric"
-                required
-                value={incAmount}
-                onChange={(e) => setIncAmount(e.target.value)}
-              />
-            </div>
-            <div className="form-group">
-              <label className="form-label" htmlFor="inc-day">
-                給料日（31=月末）
-              </label>
-              <input
-                id="inc-day"
-                className="form-input"
-                type="number"
-                min={1}
-                max={31}
-                required
-                value={incPayDay}
-                onChange={(e) => setIncPayDay(e.target.value)}
-              />
-            </div>
+          <div className="form-group">
+            <label className="form-label" htmlFor="inc-freq">
+              種別
+            </label>
+            <select
+              id="inc-freq"
+              className="form-select"
+              value={incFreq}
+              onChange={(e) => setIncFreq(e.target.value as IncomeFrequency)}
+            >
+              <option value="monthly">毎月の給料（給料日を固定）</option>
+              <option value="once">臨時収入（単発）</option>
+            </select>
           </div>
 
-          {(!editingInc || incScope === 'this_and_future') && (
-            <>
-              <div className="form-group">
-                <label className="form-label" htmlFor="inc-freq">
-                  繰り返し
-                </label>
-                <select
-                  id="inc-freq"
-                  className="form-select"
-                  value={incFreq}
-                  onChange={(e) => setIncFreq(e.target.value as IncomeFrequency)}
+          {incFreq === 'monthly' && (
+            <div className="form-group">
+              <span className="form-label">毎月の金額の扱い</span>
+              <div className="segmented">
+                <button
+                  type="button"
+                  className={`segmented-btn ${incAmountMode === 'per_month' ? 'active' : ''}`}
+                  onClick={() => setIncAmountMode('per_month')}
                 >
-                  <option value="monthly">毎月</option>
-                  <option value="once">臨時収入（単発）</option>
-                </select>
+                  シフト制（月ごと入力）
+                </button>
+                <button
+                  type="button"
+                  className={`segmented-btn ${incAmountMode === 'fixed' ? 'active' : ''}`}
+                  onClick={() => setIncAmountMode('fixed')}
+                >
+                  毎月固定額
+                </button>
               </div>
-
-              <div className="grid-2">
-                <div className="form-group">
-                  <label className="form-label" htmlFor="inc-start">
-                    開始日（単発は入金日）
-                  </label>
-                  <input
-                    id="inc-start"
-                    className="form-input"
-                    type="date"
-                    required
-                    value={incStartDate}
-                    onChange={(e) => setIncStartDate(e.target.value)}
-                  />
-                </div>
-                <div className="form-group">
-                  <label className="form-label" htmlFor="inc-end">
-                    終了日（任意）
-                  </label>
-                  <input
-                    id="inc-end"
-                    className="form-input"
-                    type="date"
-                    value={incEndDate}
-                    onChange={(e) => setIncEndDate(e.target.value)}
-                  />
-                </div>
-              </div>
-            </>
+              {incAmountMode === 'per_month' && (
+                <span className="text-secondary" style={{ fontSize: 11 }}>
+                  翌月へ金額を自動コピーせず、月ごとに「給料を登録」から入力します。
+                </span>
+              )}
+            </div>
           )}
+
+          <div className="grid-2">
+            {(incFreq === 'once' || incAmountMode === 'fixed') && (
+              <div className="form-group">
+                <label className="form-label" htmlFor="inc-amount">
+                  金額（円）
+                </label>
+                <input
+                  id="inc-amount"
+                  className="form-input"
+                  type="number"
+                  inputMode="numeric"
+                  required
+                  value={incAmount}
+                  onChange={(e) => setIncAmount(e.target.value)}
+                />
+              </div>
+            )}
+
+            {incFreq === 'monthly' && (
+              <div className="form-group">
+                <label className="form-label" htmlFor="inc-day">
+                  毎月の給料日（31=月末）
+                </label>
+                <input
+                  id="inc-day"
+                  className="form-input"
+                  type="number"
+                  min={1}
+                  max={31}
+                  required
+                  value={incPayDay}
+                  onChange={(e) => setIncPayDay(e.target.value)}
+                />
+              </div>
+            )}
+          </div>
+
+          {incFreq === 'once' && (
+            <div className="form-group">
+              <label className="form-label" htmlFor="inc-start">
+                入金日
+              </label>
+              <input
+                id="inc-start"
+                className="form-input"
+                type="date"
+                required
+                value={incStartDate}
+                onChange={(e) => setIncStartDate(e.target.value)}
+              />
+            </div>
+          )}
+
+          {incFreq === 'monthly' && (
+            <div className="grid-2">
+              <div className="form-group">
+                <label className="form-label" htmlFor="inc-start-m">
+                  開始日
+                </label>
+                <input
+                  id="inc-start-m"
+                  className="form-input"
+                  type="date"
+                  required
+                  value={incStartDate}
+                  onChange={(e) => setIncStartDate(e.target.value)}
+                />
+              </div>
+              <div className="form-group">
+                <label className="form-label" htmlFor="inc-end">
+                  終了日（任意）
+                </label>
+                <input
+                  id="inc-end"
+                  className="form-input"
+                  type="date"
+                  value={incEndDate}
+                  onChange={(e) => setIncEndDate(e.target.value)}
+                />
+              </div>
+            </div>
+          )}
+
+          <button type="submit" className="btn btn-primary btn-block">
+            保存する
+          </button>
+        </form>
+      </BottomSheet>
+
+      {/* --- モーダル：月別給料額の登録・編集 --- */}
+      <BottomSheet
+        open={monthlyIncModalOpen}
+        title={`${monthlyIncTarget?.sourceName ?? ''}（${formatYearMonthJP(targetYM)}）`}
+        onClose={() => setMonthlyIncModalOpen(false)}
+      >
+        <form onSubmit={handleSaveMonthlyInc}>
+          <div className="form-group">
+            <label className="form-label" htmlFor="m-inc-amount">
+              この月の給料・入金額（円）
+            </label>
+            <input
+              id="m-inc-amount"
+              className="form-input"
+              type="number"
+              inputMode="numeric"
+              min={0}
+              required
+              value={monthlyIncAmount}
+              onChange={(e) => setMonthlyIncAmount(e.target.value)}
+              placeholder="例：53000"
+              autoFocus
+            />
+          </div>
+
+          <div className="form-group">
+            <label className="form-label" htmlFor="m-inc-date">
+              入金日（給料日）
+            </label>
+            <input
+              id="m-inc-date"
+              className="form-input"
+              type="date"
+              required
+              value={monthlyIncDate}
+              onChange={(e) => setMonthlyIncDate(e.target.value)}
+            />
+          </div>
 
           <div className="form-group">
             <div className="switch-row">
@@ -1778,15 +1950,51 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
               </div>
               <button
                 type="button"
-                className={`switch-toggle ${incConfirmed ? 'on' : ''}`}
-                aria-label="給料の確定切替"
-                onClick={() => setIncConfirmed((v) => !v)}
+                className={`switch-toggle ${monthlyIncConfirmed ? 'on' : ''}`}
+                aria-label="給料確定の切替"
+                onClick={() => setMonthlyIncConfirmed((v) => !v)}
               />
             </div>
           </div>
 
+          <div className="form-group">
+            <div className="switch-row">
+              <div>
+                <div style={{ fontWeight: 600, fontSize: 13 }}>入金済み</div>
+                <div className="text-secondary" style={{ fontSize: 11 }}>
+                  予定日当日になると自動で現在残高にも反映されます
+                </div>
+              </div>
+              <button
+                type="button"
+                className={`switch-toggle ${monthlyIncReceived ? 'on' : ''}`}
+                aria-label="入金済みの切替"
+                onClick={() => setMonthlyIncReceived((v) => !v)}
+              />
+            </div>
+          </div>
+
+          {monthlyIncReceived && (
+            <div className="form-group">
+              <div className="switch-row">
+                <div>
+                  <div style={{ fontWeight: 600, fontSize: 13 }}>口座残高に反映済み</div>
+                  <div className="text-secondary" style={{ fontSize: 11 }}>
+                    ONにすると今後の残高予測に二重加算されません
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className={`switch-toggle ${monthlyIncReflected ? 'on' : ''}`}
+                  aria-label="残高反映済みの切替"
+                  onClick={() => setMonthlyIncReflected((v) => !v)}
+                />
+              </div>
+            </div>
+          )}
+
           <button type="submit" className="btn btn-primary btn-block">
-            保存する
+            この月の給料を保存
           </button>
         </form>
       </BottomSheet>

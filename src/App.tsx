@@ -1,11 +1,5 @@
 import React, { useState } from 'react';
-import {
-  Calculator,
-  Calendar,
-  CreditCard,
-  Home,
-  Settings,
-} from 'lucide-react';
+import { Calculator, Calendar, CreditCard, Home, Settings } from 'lucide-react';
 import { BalanceModal } from './components/BalanceModal';
 import { useFinancialData } from './hooks/useFinancialData';
 import { formatShortDate } from './logic/dateUtils';
@@ -26,7 +20,8 @@ const TAB_TITLES: Record<TabKey, string> = {
 };
 
 export const App: React.FC = () => {
-  const { today, data, projection } = useFinancialData();
+  const { today, data, projection, autoReflectedNotice, dismissAutoReflectedNotice } =
+    useFinancialData();
   const [activeTab, setActiveTab] = useState<TabKey>('home');
   const [paymentsSubTab, setPaymentsSubTab] = useState<PaymentSubTab>('cards');
   const [balanceModalOpen, setBalanceModalOpen] = useState(false);
@@ -52,6 +47,8 @@ export const App: React.FC = () => {
           <HomeView
             data={data}
             projection={projection}
+            autoReflectedNotice={autoReflectedNotice}
+            onDismissAutoReflectedNotice={dismissAutoReflectedNotice}
             onOpenBalanceModal={() => setBalanceModalOpen(true)}
             onNavigateTab={setActiveTab}
           />

@@ -13,12 +13,14 @@ interface BalanceModalProps {
 export const BalanceModal: React.FC<BalanceModalProps> = ({ open, settings, onClose }) => {
   const [bankName, setBankName] = useState(settings.bankName);
   const [balanceStr, setBalanceStr] = useState('');
+  const [markPastAsReflected, setMarkPastAsReflected] = useState(true);
   const [error, setError] = useState('');
 
   useEffect(() => {
     if (open) {
       setBankName(settings.bankName);
       setBalanceStr(settings.currentBalance !== null ? String(settings.currentBalance) : '');
+      setMarkPastAsReflected(true);
       setError('');
     }
   }, [open, settings]);
@@ -30,7 +32,9 @@ export const BalanceModal: React.FC<BalanceModalProps> = ({ open, settings, onCl
       setError('現在の口座残高を数字で入力してください');
       return;
     }
-    await updateBankBalance(Number(cleaned), bankName.trim() || '七十七銀行');
+    await updateBankBalance(Number(cleaned), bankName.trim() || '七十七銀行', undefined, {
+      markPastAsReflected,
+    });
     onClose();
   };
 
@@ -80,9 +84,27 @@ export const BalanceModal: React.FC<BalanceModalProps> = ({ open, settings, onCl
           )}
         </div>
 
+        <div className="form-group">
+          <div className="switch-row">
+            <div>
+              <div style={{ fontWeight: 600, fontSize: 13 }}>
+                今日以前の予定は反映済みとして扱う
+              </div>
+              <div className="text-secondary" style={{ fontSize: 11 }}>
+                ONにすると今日以前の入出金が二重計上されません
+              </div>
+            </div>
+            <button
+              type="button"
+              className={`switch-toggle ${markPastAsReflected ? 'on' : ''}`}
+              aria-label="今日以前の予定を反映済みにする"
+              onClick={() => setMarkPastAsReflected((v) => !v)}
+            />
+          </div>
+        </div>
+
         <div className="note-box" style={{ marginBottom: 14 }}>
-          銀行アプリや通帳で確認した<strong>実際の残高</strong>を入力してください。
-          既に引き落とし・入金が反映済みの予定は「反映済み」にしておくと二重計上されません。
+          予定日当日になった入出金は自動で現在残高に反映されますが、実際の銀行残高とズレた場合はいつでもここから手動で上書きできます。
         </div>
 
         <button type="submit" className="btn btn-primary btn-block">
