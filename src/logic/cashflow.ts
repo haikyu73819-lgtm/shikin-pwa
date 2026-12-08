@@ -175,7 +175,10 @@ export function generateCashflowEvents(
       if (ym < startYM) continue;
       if (fc.endDate && ym > toYearMonth(fc.endDate)) continue;
 
+      const monthsSinceStart = diffMonths(startYM, ym);
       if (fc.frequency === 'once' && ym !== startYM) continue;
+      if (fc.frequency === 'quarterly' && monthsSinceStart % 3 !== 0) continue;
+      if (fc.frequency === 'semiannual' && monthsSinceStart % 6 !== 0) continue;
       if (fc.frequency === 'yearly' && parseYearMonth(ym).month !== startMonthNum) continue;
 
       const ov = fixedOverrideMap.get(`${fc.id}:${ym}`);
@@ -221,7 +224,9 @@ export function generateCashflowEvents(
             : fc.deductFromBalance
               ? 'カード・ペイディ払い（個別引落）'
               : 'カード・ペイディ払い'
-          : `${data.settings.bankName} 直接引落`,
+          : fc.paymentMethod === 'cash'
+            ? '現金払い'
+            : `${data.settings.bankName} 直接引落`,
         category: 'fixed_cost',
         type: 'expense',
         amount,

@@ -49,8 +49,8 @@ export interface InstallmentPlan {
   memo?: string;
 }
 
-export type FixedCostPaymentMethod = 'bank' | 'card';
-export type FixedCostFrequency = 'monthly' | 'yearly' | 'once';
+export type FixedCostPaymentMethod = 'bank' | 'cash' | 'card';
+export type FixedCostFrequency = 'monthly' | 'quarterly' | 'semiannual' | 'yearly' | 'once';
 
 export interface FixedCost {
   id?: number;

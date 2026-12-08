@@ -31,6 +31,7 @@ import {
   toggleCardBillConfirmed,
   toggleCardBillPaid,
   toggleFixedCostPaid,
+  toggleFixedCostSkipped,
   toggleIncomeConfirmed,
   toggleIncomeReceived,
   updateInstallmentPaidCount,
@@ -289,7 +290,7 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
       (o) => o.fixedCostId === fc.id && o.yearMonth === targetYM
     );
     setEditingFc(fc);
-    setFcScope('this_month_only');
+    setFcScope('this_and_future');
     setFcName(fc.name);
     setFcAmount(String(ov?.amount ?? fc.amount));
     setFcPayDay(
@@ -889,87 +890,153 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
                   );
                   const displayAmount = ov?.amount ?? fc.amount;
                   const isPaid = ov?.isPaid ?? false;
+                  const isSkipped = ov?.isSkipped ?? false;
                   const cardName = fc.cardId
                     ? data.cards.find((c) => c.id === fc.cardId)?.name
                     : null;
+                  const dayLabel = fc.paymentDay === 31 ? '月末' : `${fc.paymentDay}日`;
                   const freqLabel =
                     fc.frequency === 'monthly'
-                      ? `毎月${fc.paymentDay === 31 ? '月末' : `${fc.paymentDay}日`}`
-                      : fc.frequency === 'yearly'
-                        ? `毎年（${fc.startDate.slice(5)}）`
-                        : `単発（${fc.startDate}）`;
+                      ? `毎月${dayLabel}`
+                      : fc.frequency === 'quarterly'
+                        ? `3か月ごと（${dayLabel}）`
+                        : fc.frequency === 'semiannual'
+                          ? `6か月ごと（${dayLabel}）`
+                          : fc.frequency === 'yearly'
+                            ? `毎年（${fc.startDate.slice(5)}）`
+                            : `単発（${fc.startDate}）`;
+
+                  const methodLabel =
+                    fc.paymentMethod === 'card'
+                      ? fc.deductFromBalance
+                        ? `${cardName ?? 'カード・ペイディ'}払い（残高から自動引落）`
+                        : `${cardName ?? 'カード・ペイディ'}経由（二重計上防止）`
+                      : fc.paymentMethod === 'cash'
+                        ? '現金払い（残高から自動引落）'
+                        : `${data.settings.bankName} 直接引落`;
+
+                  const affectsOwnBalance =
+                    fc.paymentMethod === 'bank' ||
+                    fc.paymentMethod === 'cash' ||
+                    Boolean(fc.deductFromBalance);
 
                   return (
                     <div
                       key={fc.id}
                       style={{
-                        padding: 12,
+                        padding: 14,
                         borderRadius: 14,
                         background: 'var(--bg-subtle)',
                         display: 'flex',
                         flexDirection: 'column',
-                        gap: 8,
+                        gap: 10,
+                        opacity: isSkipped ? 0.65 : 1,
                       }}
                     >
                       <div
                         style={{
                           display: 'flex',
-                          justifyContent: 'space-between',
                           alignItems: 'center',
+                          justifyContent: 'space-between',
                           gap: 8,
                         }}
                       >
                         <div>
-                          <div style={{ fontWeight: 700 }}>{fc.name}</div>
-                          <div className="event-meta" style={{ marginTop: 2 }}>
-                            <span>{freqLabel}</span>
-                            <span
-                              className={`badge ${
-                                fc.paymentMethod === 'card' && !fc.deductFromBalance
-                                  ? 'badge-tentative'
-                                  : 'badge-accent'
-                              }`}
-                            >
-                              {fc.paymentMethod === 'card'
-                                ? fc.deductFromBalance
-                                  ? `${cardName ?? 'カード・ペイディ'}払い（残高から自動引落）`
-                                  : `${cardName ?? 'カード・ペイディ'}経由（二重計上防止）`
-                                : `${data.settings.bankName}直接引落`}
-                            </span>
+                          <div style={{ fontWeight: 700, fontSize: 15 }}>{fc.name}</div>
+                          <div className="text-secondary" style={{ fontSize: 11 }}>
+                            {freqLabel} ／ {methodLabel}
                           </div>
                         </div>
-                        <div className="amount-md text-expense">
-                          {formatCurrency(displayAmount)}
+                        <div style={{ display: 'flex', gap: 6 }}>
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            aria-label="固定費を編集"
+                            onClick={() => openEditFcModal(fc)}
+                          >
+                            <Edit3 size={15} />
+                          </button>
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            aria-label="固定費を削除"
+                            onClick={() => fc.id && deleteFixedCost(fc.id)}
+                          >
+                            <Trash2 size={15} color="var(--expense)" />
+                          </button>
                         </div>
                       </div>
 
-                      <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
-                        {(fc.paymentMethod === 'bank' || fc.deductFromBalance) && fc.id !== undefined && (
-                          <button
-                            type="button"
-                            className="btn btn-secondary btn-sm"
-                            onClick={() =>
-                              toggleFixedCostPaid(fc.id!, targetYM, !isPaid, !isPaid)
-                            }
-                          >
-                            {isPaid ? '支払済（解除）' : '今月を支払済へ'}
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-sm"
-                          onClick={() => openEditFcModal(fc)}
-                        >
-                          <Edit3 size={13} /> 編集
-                        </button>
-                        <button
-                          type="button"
-                          className="icon-btn"
-                          aria-label="固定費を削除"
-                          onClick={() => fc.id && deleteFixedCost(fc.id)}
-                        >
-                          <Trash2 size={15} color="var(--expense)" />
-                        </button>
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 8,
+                          background: 'var(--bg-card)',
+                          padding: '10px 12px',
+                          borderRadius: 12,
+                        }}
+                      >
+                        <div>
+                          <div className="text-muted" style={{ fontSize: 11 }}>
+                            {formatYearMonthJP(targetYM)} の予定額
+                          </div>
+                          {isSkipped ? (
+                            <div className="text-muted" style={{ fontSize: 14, fontWeight: 600 }}>
+                              今月はスキップ中
+                            </div>
+                          ) : (
+                            <div className="amount-lg text-expense">
+                              {formatCurrency(displayAmount)}
+                            </div>
+                          )}
+                          <div className="chip-row" style={{ marginTop: 4 }}>
+                            {isSkipped ? (
+                              <span className="badge badge-tentative">今月は買わない</span>
+                            ) : (
+                              <>
+                                {affectsOwnBalance && (
+                                  <span
+                                    className={`badge ${
+                                      isPaid ? 'badge-income' : 'badge-expense'
+                                    }`}
+                                  >
+                                    {isPaid ? '支払済' : '支払予定'}
+                                  </span>
+                                )}
+                                {!affectsOwnBalance && (
+                                  <span className="badge badge-tentative">二重計上防止</span>
+                                )}
+                              </>
+                            )}
+                          </div>
+                        </div>
+
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                          {fc.id !== undefined && fc.frequency !== 'once' && (
+                            <button
+                              type="button"
+                              className={`btn btn-sm ${
+                                isSkipped ? 'btn-primary' : 'btn-secondary'
+                              }`}
+                              onClick={() => toggleFixedCostSkipped(fc.id!, targetYM, !isSkipped)}
+                            >
+                              {isSkipped ? 'スキップ解除' : '今月スキップ'}
+                            </button>
+                          )}
+                          {!isSkipped && affectsOwnBalance && fc.id !== undefined && (
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              onClick={() =>
+                                toggleFixedCostPaid(fc.id!, targetYM, !isPaid, !isPaid)
+                              }
+                            >
+                              {isPaid ? '未払いへ戻す' : '支払済にする'}
+                            </button>
+                          )}
+                        </div>
                       </div>
                     </div>
                   );
@@ -1664,7 +1731,8 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
                   onChange={(e) => setFcMethod(e.target.value as FixedCostPaymentMethod)}
                 >
                   <option value="bank">{data.settings.bankName}から直接引き落とし</option>
-                  <option value="card">カード・ペイディ経由（残高計算で二重計上しない）</option>
+                  <option value="cash">現金（口座残高から自動で引く）</option>
+                  <option value="card">カード・ペイディ経由</option>
                 </select>
               </div>
 
@@ -1721,8 +1789,10 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
                   onChange={(e) => setFcFreq(e.target.value as FixedCostFrequency)}
                 >
                   <option value="monthly">毎月</option>
+                  <option value="quarterly">3か月ごと（定期券など）</option>
+                  <option value="semiannual">6か月ごと（定期券など）</option>
                   <option value="yearly">毎年</option>
-                  <option value="once">単発（povoトッピング等）</option>
+                  <option value="once">単発（飲み会・都度購入など）</option>
                 </select>
               </div>
 

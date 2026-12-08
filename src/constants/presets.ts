@@ -55,10 +55,22 @@ export interface FixedCostPreset {
 
 export const FIXED_COST_PRESETS: FixedCostPreset[] = [
   {
+    name: '通学定期',
+    paymentMethod: 'cash',
+    frequency: 'monthly',
+    description: '現金払い・買わない月はスキップ可',
+  },
+  {
     name: 'povo',
     paymentMethod: 'card',
+    frequency: 'monthly',
+    description: 'ペイディ・カード払い',
+  },
+  {
+    name: '単発の出費',
+    paymentMethod: 'cash',
     frequency: 'once',
-    description: 'トッピング都度購入（単発/毎月）',
+    description: '飲み会・旅行・教材費など',
   },
   {
     name: 'その他のサブスクリプション・固定費',

@@ -17,6 +17,7 @@ import {
   saveCard,
   saveFixedCost,
   saveIncome,
+  toggleFixedCostSkipped,
   updateBankBalance,
   upsertCardBill,
   upsertMonthlyIncome,
@@ -663,5 +664,60 @@ describe('資金管理ロジック：残高計算・警告・二重計上防止�
     expect(proj.nextWithdrawal?.date).toBe('2026-12-27');
     expect(proj.nextWithdrawal?.amount).toBe(47530); // 45,330 + 2,200
     expect(proj.nextWithdrawal?.title).toContain('ほか1件');
+  });
+
+  it('15. 固定費の「今月スキップ」でその月だけ予定・残高計算から除外され、翌月は復活する', async () => {
+    const testDb = new ShikinDatabase(`TestDB_Skip_${Date.now()}`);
+    await ensureInitialSettings(testDb);
+    const fcId = await saveFixedCost(
+      {
+        name: '通学定期',
+        amount: 8000,
+        paymentDay: 1,
+        paymentMethod: 'cash',
+        frequency: 'monthly',
+        startDate: '2026-12-01',
+        isConfirmed: true,
+      },
+      testDb
+    );
+
+    // 2027-02（春休み）だけスキップ
+    await toggleFixedCostSkipped(fcId, '2027-02', true, testDb);
+
+    const data: AllFinancialData = {
+      settings: { ...DEFAULT_SETTINGS, currentBalance: 30000 },
+      cards: [],
+      cardBills: [],
+      installments: [],
+      fixedCosts: await testDb.fixedCosts.toArray(),
+      fixedCostOverrides: await testDb.fixedCostOverrides.toArray(),
+      incomes: [],
+      incomeOverrides: [],
+    };
+
+    const events = generateCashflowEvents(data, '2027-01', 3);
+    const yms = events.map((e) => e.yearMonth);
+    expect(yms).toEqual(['2027-01', '2027-03']); // 2月だけスキップ、3月は復活
+    expect(events[0].subtitle).toBe('現金払い');
+    expect(events[0].affectsBalance).toBe(true);
+
+    await testDb.delete();
+  });
+
+  it('16. 3か月ごと（quarterly）・6か月ごと（semiannual）の定期券などが正しく生成される', () => {
+    const data = createEmptyData(50000);
+    data.fixedCosts.push({
+      id: 101,
+      name: '通学定期（3か月）',
+      amount: 22000,
+      paymentDay: 1,
+      paymentMethod: 'cash',
+      frequency: 'quarterly',
+      startDate: '2026-12-01',
+      isConfirmed: true,
+    });
+    const events = generateCashflowEvents(data, '2026-12', 7);
+    expect(events.map((e) => e.yearMonth)).toEqual(['2026-12', '2027-03', '2027-06']);
   });
 });

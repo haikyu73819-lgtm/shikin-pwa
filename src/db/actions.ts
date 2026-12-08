@@ -425,6 +425,34 @@ export async function editFixedCostWithScope(
   }
 }
 
+export async function toggleFixedCostSkipped(
+  fixedCostId: number,
+  yearMonth: string,
+  isSkipped: boolean,
+  database: ShikinDatabase = db
+) {
+  const existing = await database.fixedCostOverrides
+    .where('[fixedCostId+yearMonth]')
+    .equals([fixedCostId, yearMonth])
+    .first();
+
+  if (existing && existing.id !== undefined) {
+    await database.fixedCostOverrides.update(existing.id, {
+      isSkipped,
+      isPaid: isSkipped ? false : existing.isPaid,
+      reflectedInBalance: isSkipped ? false : existing.reflectedInBalance,
+    });
+  } else {
+    await database.fixedCostOverrides.add({
+      fixedCostId,
+      yearMonth,
+      isPaid: false,
+      reflectedInBalance: false,
+      isSkipped,
+    });
+  }
+}
+
 export async function toggleFixedCostPaid(
   fixedCostId: number,
   yearMonth: string,

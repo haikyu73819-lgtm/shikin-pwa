@@ -52,7 +52,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const hasBalance = settings.currentBalance !== null;
 
   const upcomingEvents = projection.events
-    .filter((ev) => ev.date >= projection.today)
+    .filter((ev) => ev.date >= projection.today && ev.affectsBalance && !ev.isCompleted)
     .slice(0, 8);
 
   const handleToggleEvent = async (ev: ProjectedEvent) => {
