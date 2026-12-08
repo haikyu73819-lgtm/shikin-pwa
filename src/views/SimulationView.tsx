@@ -35,7 +35,7 @@ export const SimulationView: React.FC<SimulationViewProps> = ({
   );
 
   useEffect(() => {
-    if (selectedCard && selectedCard.id !== undefined) {
+    if (purchaseDate && selectedCard && selectedCard.id !== undefined) {
       if (selectedCardId !== selectedCard.id) {
         setSelectedCardId(selectedCard.id);
       }
@@ -49,10 +49,12 @@ export const SimulationView: React.FC<SimulationViewProps> = ({
     }
   }, [selectedCard, purchaseDate]);
 
-  const numericAmount = Math.max(0, Math.round(Number(amountStr) || 0));
+  const numericAmount = Number(amountStr);
+  const invalidAmount = !Number.isSafeInteger(numericAmount) || numericAmount <= 0;
+  const invalidDate = !purchaseDate || !firstPaymentDate || purchaseDate < today || firstPaymentDate < purchaseDate;
 
   const result = useMemo(() => {
-    if (!selectedCard || selectedCard.id === undefined || numericAmount <= 0) return null;
+    if (!selectedCard || selectedCard.id === undefined || invalidAmount || invalidDate) return null;
     return simulateCardPurchase(
       data,
       {
@@ -64,7 +66,7 @@ export const SimulationView: React.FC<SimulationViewProps> = ({
       },
       today
     );
-  }, [data, selectedCard, numericAmount, purchaseDate, installmentCount, firstPaymentDate, today]);
+  }, [data, selectedCard, numericAmount, purchaseDate, installmentCount, firstPaymentDate, today, invalidAmount, invalidDate]);
 
   if (data.cards.length === 0) {
     return (
@@ -151,6 +153,7 @@ export const SimulationView: React.FC<SimulationViewProps> = ({
               className="form-input"
               type="date"
               value={purchaseDate}
+              min={today}
               onChange={(e) => setPurchaseDate(e.target.value)}
             />
           </div>
@@ -183,8 +186,11 @@ export const SimulationView: React.FC<SimulationViewProps> = ({
             className="form-input"
             type="date"
             value={firstPaymentDate}
+            min={purchaseDate || today}
             onChange={(e) => setFirstPaymentDate(e.target.value)}
           />
+          {invalidDate && <p role="status" className="text-danger">購入予定日は今日以降、引き落とし日は購入日以降を選んでください。</p>}
+          {amountStr && invalidAmount && <p role="status" className="text-danger">購入金額は1円以上の整数で入力してください。</p>}
         </div>
       </div>
 
@@ -247,7 +253,7 @@ export const SimulationView: React.FC<SimulationViewProps> = ({
           {/* 引き落とし後の予測残高 */}
           <div className="stat-tile" style={{ background: 'var(--bg-card)', marginBottom: 10 }}>
             <span className="stat-label">
-              引き落とし後（{formatShortDate(result.firstPaymentDate)}）の予測残高
+              {formatShortDate(result.firstPaymentDate)}の引き落とし直後の予測残高（同日の入金前）
             </span>
             <div
               style={{
@@ -272,6 +278,19 @@ export const SimulationView: React.FC<SimulationViewProps> = ({
             </div>
           </div>
 
+          {result.isInstallmentEstimate && (
+            <details className="payment-preview">
+              <summary>各回の引き落とし日と金額（全{installmentCount}回）</summary>
+              <ol>
+                {result.scheduledPaymentDates.map((payment, index) => (
+                  <li key={payment.date}>
+                    <span>{index + 1}回目　<time dateTime={payment.date}>{payment.date.replace(/-/g, '/')}</time></span>
+                    <strong>{formatCurrency(payment.amount)}</strong>
+                  </li>
+                ))}
+              </ol>
+            </details>
+          )}
           {/* 自由に使える金額の変化 */}
           <div className="grid-2" style={{ marginBottom: result.firstShortfall ? 10 : 0 }}>
             <div className="stat-tile" style={{ background: 'var(--bg-card)' }}>
