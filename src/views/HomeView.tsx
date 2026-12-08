@@ -5,12 +5,9 @@ import {
   ArrowUpRight,
   CalendarClock,
   CheckCircle2,
-  Edit3,
-  Plus,
-  Sparkles,
-  Wallet,
   X,
 } from 'lucide-react';
+import { HomeOverview } from '../components/HomeOverview';
 import { EventRow } from '../components/EventRow';
 import {
   toggleCardBillPaid,
@@ -20,7 +17,6 @@ import {
 } from '../db/actions';
 import {
   formatCurrency,
-  formatDateTimeJST,
   formatShortDate,
 } from '../logic/dateUtils';
 import type {
@@ -36,6 +32,7 @@ interface HomeViewProps {
   autoReflectedNotice: AutoReflectResult | null;
   onDismissAutoReflectedNotice: () => void;
   onOpenBalanceModal: () => void;
+  onOpenPayments: (section: 'cards' | 'income') => void;
   onNavigateTab: (tab: 'home' | 'calendar' | 'payments' | 'simulation' | 'settings') => void;
 }
 
@@ -45,6 +42,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   autoReflectedNotice,
   onDismissAutoReflectedNotice,
   onOpenBalanceModal,
+  onOpenPayments,
   onNavigateTab,
 }) => {
   const { settings } = data;
@@ -112,33 +110,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </div>
       )}
 
-      {/* 初回未設定時のオンボーディング案内 */}
-      {!hasBalance && (
-        <div className="card card-accent">
-          <div className="section-header" style={{ marginBottom: 6 }}>
-            <h2 className="section-title">
-              <Sparkles size={16} color="var(--accent)" /> まずは現在残高を登録しましょう
-            </h2>
-          </div>
-          <p className="text-secondary" style={{ margin: '0 0 12px', fontSize: 13 }}>
-            {settings.bankName}の現在の残高を登録すると、今後の給料・引き落とし予定から
-            「自由に使える金額」や「残高不足の警告」を自動計算します。
-          </p>
-          <div className="grid-2">
-            <button type="button" className="btn btn-primary" onClick={onOpenBalanceModal}>
-              <Wallet size={16} /> 残高を登録
-            </button>
-            <button
-              type="button"
-              className="btn btn-secondary"
-              onClick={() => onNavigateTab('payments')}
-            >
-              <Plus size={16} /> 予定を登録
-            </button>
-          </div>
-        </div>
-      )}
-
       {/* 残高不足警告バナー */}
       {hasBalance && firstShortfall && (
         <div className="card card-danger" role="alert">
@@ -177,85 +148,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </div>
       )}
 
-      {/* メイン残高カード（実残高） */}
-      <div className="card card-accent">
-        <div className="section-header" style={{ marginBottom: 4 }}>
-          <span className="stat-label" style={{ fontSize: 13 }}>
-            {settings.bankName}（現在残高）
-          </span>
-          <button type="button" className="btn btn-secondary btn-sm" onClick={onOpenBalanceModal}>
-            <Edit3 size={13} /> 残高を更新
-          </button>
-        </div>
+      <HomeOverview settings={settings} projection={projection} editBalance={onOpenBalanceModal}
+        openPayments={onOpenPayments} simulate={() => onNavigateTab('simulation')} />
 
-        <div className="amount-xl" style={{ margin: '6px 0 8px' }}>
-          {hasBalance ? formatCurrency(settings.currentBalance!) : '未登録'}
-        </div>
-
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            flexWrap: 'wrap',
-            gap: 6,
-            fontSize: 12,
-          }}
-          className="text-secondary"
-        >
-          <span>最終更新：{formatDateTimeJST(settings.balanceUpdatedAt)}</span>
-          <span>
-            月末予測残高：
-            <strong className={projection.monthEndBalance < 0 ? 'text-danger' : 'text-primary'}>
-              {formatCurrency(projection.monthEndBalance)}
-            </strong>
-          </span>
-        </div>
-      </div>
-
-      {/* 自由に使える金額 */}
-      <div className="card">
-        <div className="section-header">
-          <h2 className="section-title">自由に使える金額（予測）</h2>
-          {settings.minReserveBalance > 0 && (
-            <span className="badge badge-accent">
-              維持残高 {formatCurrency(settings.minReserveBalance)}
-            </span>
-          )}
-        </div>
-
-        <div className="grid-2" style={{ marginBottom: 10 }}>
-          <div className="stat-tile">
-            <span className="stat-label">次の給料日まで</span>
-            <span className="amount-lg text-income">
-              {hasBalance ? formatCurrency(spendable.untilNextPayday) : '—'}
-            </span>
-            {spendable.dailyUntilNextPayday !== null && hasBalance && (
-              <span className="text-secondary" style={{ fontSize: 11 }}>
-                1日あたり {formatCurrency(spendable.dailyUntilNextPayday)}
-                {spendable.daysUntilNextPayday !== null
-                  ? `（あと${spendable.daysUntilNextPayday}日）`
-                  : ''}
-              </span>
-            )}
-          </div>
-
-          <div className="stat-tile">
-            <span className="stat-label">今月末まで</span>
-            <span className="amount-lg">
-              {hasBalance ? formatCurrency(spendable.untilMonthEnd) : '—'}
-            </span>
-            <span className="text-secondary" style={{ fontSize: 11 }}>
-              途中で残高不足にならない上限
-            </span>
-          </div>
-        </div>
-
-        <div className="note-box">
-          未登録の生活費（食費・日用品など）は含まれないため、登録済み予定に基づく目安です。
-        </div>
-      </div>
-
+      <h2 className="ledger-heading">次の入出金</h2>
       {/* 次の給料日 & 次の引き落とし日 */}
       <div className="grid-2">
         <div className="card" style={{ padding: 14 }}>
@@ -326,7 +222,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </div>
       </div>
 
-      {/* 今月の入出金総額サマリー */}
+      <h2 className="ledger-heading">今月の見通し</h2>
       <div className="card" style={{ padding: 14 }}>
         <div className="grid-3">
           <div className="stat-tile">

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Calculator, Calendar, CreditCard, Home, Settings } from 'lucide-react';
 import { BalanceModal } from './components/BalanceModal';
 import { useFinancialData } from './hooks/useFinancialData';
@@ -26,6 +26,8 @@ export const App: React.FC = () => {
   const [paymentsSubTab, setPaymentsSubTab] = useState<PaymentSubTab>('cards');
   const [balanceModalOpen, setBalanceModalOpen] = useState(false);
 
+  useEffect(() => { document.scrollingElement?.scrollTo?.(0, 0); }, [activeTab]);
+
   const navigateToPayments = (sub: PaymentSubTab) => {
     setPaymentsSubTab(sub);
     setActiveTab('payments');
@@ -34,6 +36,7 @@ export const App: React.FC = () => {
   return (
     <div className="app-shell">
       <header className="app-header">
+        <img className="notebook-mark" src="./icons/icon-192.png" alt="" width="44" height="44" />
         <div>
           <h1 className="app-header-title">{TAB_TITLES[activeTab]}</h1>
           <div className="app-header-sub">
@@ -50,6 +53,7 @@ export const App: React.FC = () => {
             autoReflectedNotice={autoReflectedNotice}
             onDismissAutoReflectedNotice={dismissAutoReflectedNotice}
             onOpenBalanceModal={() => setBalanceModalOpen(true)}
+            onOpenPayments={navigateToPayments}
             onNavigateTab={setActiveTab}
           />
         )}
@@ -88,6 +92,7 @@ export const App: React.FC = () => {
         <button
           type="button"
           className={`nav-item ${activeTab === 'home' ? 'active' : ''}`}
+          aria-current={activeTab === 'home' ? 'page' : undefined}
           onClick={() => setActiveTab('home')}
         >
           <Home size={20} />
@@ -96,6 +101,7 @@ export const App: React.FC = () => {
         <button
           type="button"
           className={`nav-item ${activeTab === 'calendar' ? 'active' : ''}`}
+          aria-current={activeTab === 'calendar' ? 'page' : undefined}
           onClick={() => setActiveTab('calendar')}
         >
           <Calendar size={20} />
@@ -104,6 +110,7 @@ export const App: React.FC = () => {
         <button
           type="button"
           className={`nav-item ${activeTab === 'payments' ? 'active' : ''}`}
+          aria-current={activeTab === 'payments' ? 'page' : undefined}
           onClick={() => setActiveTab('payments')}
         >
           <CreditCard size={20} />
@@ -112,6 +119,7 @@ export const App: React.FC = () => {
         <button
           type="button"
           className={`nav-item ${activeTab === 'simulation' ? 'active' : ''}`}
+          aria-current={activeTab === 'simulation' ? 'page' : undefined}
           onClick={() => setActiveTab('simulation')}
         >
           <Calculator size={20} />
@@ -120,6 +128,7 @@ export const App: React.FC = () => {
         <button
           type="button"
           className={`nav-item ${activeTab === 'settings' ? 'active' : ''}`}
+          aria-current={activeTab === 'settings' ? 'page' : undefined}
           onClick={() => setActiveTab('settings')}
         >
           <Settings size={20} />
