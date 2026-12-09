@@ -1,4 +1,4 @@
-import { confirmRemoval, confirmStatus, confirmPaidCount } from '../components/confirmChange';
+import { useConfirmation } from '../components/confirmChange';
 import React, { useState } from 'react';
 import {
   Check,
@@ -77,6 +77,7 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
   today,
   initialSubTab = 'cards',
 }) => {
+  const { confirmRemoval, confirmStatus, confirmPaidCount } = useConfirmation();
   const [subTab, setSubTab] = useState<PaymentSubTab>(initialSubTab);
   const [targetYM, setTargetYM] = useState(() => toYearMonth(today));
 
@@ -255,7 +256,7 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
 
     const paidCount = Math.max(0, Math.min(totalCount, Math.round(Number(instPaidCount) || 0)));
     const previous = data.installments.find(plan => plan.id === editingInstId);
-    if (previous && previous.paidCount !== paidCount && !confirmPaidCount(instProduct, paidCount)) return;
+    if (previous && previous.paidCount !== paidCount && !await confirmPaidCount(instProduct, paidCount)) return;
 
     await saveInstallment({
       id: editingInstId,
@@ -598,8 +599,8 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
                             type="button"
                             className="icon-btn"
                             aria-label="カードを削除"
-                            onClick={() => {
-                              if (card.id && confirmRemoval(card.name, 'このカードの請求履歴も削除され、固定費との紐付けが解除されます。')) {
+                            onClick={async () => {
+                              if (card.id && await confirmRemoval(card.name, 'このカードの請求履歴も削除され、固定費との紐付けが解除されます。')) {
                                 void deleteCard(card.id);
                               }
                             }}
@@ -682,8 +683,8 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
                                 type="button"
                                 className="btn btn-secondary btn-sm"
                                 style={{ flex: 1, padding: '0 8px' }}
-                                onClick={() =>
-                                  confirmStatus(card.name, bill.paymentDate, bill.isPaid ? '未払い' : '支払い済み') &&
+                                onClick={async () =>
+                                  await confirmStatus(card.name, bill.paymentDate, bill.isPaid ? '未払い' : '支払い済み') &&
                                   toggleCardBillPaid(bill.id!, !bill.isPaid, !bill.isPaid)
                                 }
                               >
@@ -800,8 +801,8 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
                           type="button"
                           className="icon-btn"
                           aria-label="分割払いを削除"
-                          onClick={() => {
-                              if (plan.id && confirmRemoval(plan.productName, '残りの分割払いも予定から削除されます。')) {
+                          onClick={async () => {
+                              if (plan.id && await confirmRemoval(plan.productName, '残りの分割払いも予定から削除されます。')) {
                                 void deleteInstallment(plan.id);
                               }
                             }}
@@ -851,7 +852,7 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
                       <button
                         type="button"
                         className="btn btn-secondary btn-sm btn-block"
-                        onClick={() => confirmPaidCount(plan.productName, m.paidCount + 1) && updateInstallmentPaidCount(plan.id!, m.paidCount + 1)}
+                        onClick={async () => await confirmPaidCount(plan.productName, m.paidCount + 1) && updateInstallmentPaidCount(plan.id!, m.paidCount + 1)}
                       >
                         <Check size={14} /> 1回分を支払い済みにする（{m.paidCount + 1}/
                         {plan.totalCount}）
@@ -1000,8 +1001,8 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
                                   type="button"
                                   className="icon-btn"
                                   aria-label="固定費を削除"
-                                  onClick={() => {
-                              if (fc.id && confirmRemoval(fc.name, 'この固定費の月別設定も削除されます。')) {
+                                  onClick={async () => {
+                              if (fc.id && await confirmRemoval(fc.name, 'この固定費の月別設定も削除されます。')) {
                                 void deleteFixedCost(fc.id);
                               }
                             }}
@@ -1073,8 +1074,8 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
                                   <button
                                     type="button"
                                     className="btn btn-secondary btn-sm"
-                                    onClick={() =>
-                                      confirmStatus(fc.name, targetYM, isPaid ? '未払い' : '支払い済み') &&
+                                    onClick={async () =>
+                                      await confirmStatus(fc.name, targetYM, isPaid ? '未払い' : '支払い済み') &&
                                   toggleFixedCostPaid(fc.id!, targetYM, !isPaid, !isPaid)
                                     }
                                   >
@@ -1136,8 +1137,8 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
                                   type="button"
                                   className="icon-btn"
                                   aria-label="固定費を削除"
-                                  onClick={() => {
-                              if (fc.id && confirmRemoval(fc.name, 'この固定費の月別設定も削除されます。')) {
+                                  onClick={async () => {
+                              if (fc.id && await confirmRemoval(fc.name, 'この固定費の月別設定も削除されます。')) {
                                 void deleteFixedCost(fc.id);
                               }
                             }}
@@ -1272,8 +1273,8 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
                             type="button"
                             className="icon-btn"
                             aria-label="収入を削除"
-                            onClick={() => {
-                              if (inc.id && confirmRemoval(inc.sourceName, 'この入金の月別設定も削除されます。')) {
+                            onClick={async () => {
+                              if (inc.id && await confirmRemoval(inc.sourceName, 'この入金の月別設定も削除されます。')) {
                                 void deleteIncome(inc.id);
                               }
                             }}
@@ -1356,8 +1357,8 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
                                 type="button"
                                 className="btn btn-secondary btn-sm"
                                 style={{ flex: 1, padding: '0 8px' }}
-                                onClick={() =>
-                                  confirmStatus(inc.sourceName, targetYM, isReceived ? '未入金' : '入金済み') &&
+                                onClick={async () =>
+                                  await confirmStatus(inc.sourceName, targetYM, isReceived ? '未入金' : '入金済み') &&
                                   toggleIncomeReceived(inc.id!, targetYM, !isReceived, !isReceived)
                                 }
                               >
@@ -1596,8 +1597,8 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
                 type="button"
                 className={`switch-toggle ${billPaid ? 'on' : ''}`}
                 aria-label="支払い済みの切替"
-                onClick={() => {
-                  if (billTargetCard && confirmStatus(billTargetCard.name, targetYM, billPaid ? '未払い' : '支払い済み')) setBillPaid(!billPaid);
+                onClick={async () => {
+                  if (billTargetCard && await confirmStatus(billTargetCard.name, targetYM, billPaid ? '未払い' : '支払い済み')) setBillPaid(!billPaid);
                 }}
               />
             </div>
@@ -2190,8 +2191,8 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
                 type="button"
                 className={`switch-toggle ${monthlyIncReceived ? 'on' : ''}`}
                 aria-label="入金済みの切替"
-                onClick={() => {
-                  if (monthlyIncTarget && confirmStatus(monthlyIncTarget.sourceName, targetYM, monthlyIncReceived ? '未入金' : '入金済み')) setMonthlyIncReceived(!monthlyIncReceived);
+                onClick={async () => {
+                  if (monthlyIncTarget && await confirmStatus(monthlyIncTarget.sourceName, targetYM, monthlyIncReceived ? '未入金' : '入金済み')) setMonthlyIncReceived(!monthlyIncReceived);
                 }}
               />
             </div>
