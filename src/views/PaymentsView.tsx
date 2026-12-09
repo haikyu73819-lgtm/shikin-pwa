@@ -1,3 +1,4 @@
+import { confirmRemoval, confirmStatus, confirmPaidCount } from '../components/confirmChange';
 import React, { useState } from 'react';
 import {
   Check,
@@ -252,6 +253,10 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
         ? Math.round(Number(instMonthly))
         : Math.round(totalAmount / totalCount);
 
+    const paidCount = Math.max(0, Math.min(totalCount, Math.round(Number(instPaidCount) || 0)));
+    const previous = data.installments.find(plan => plan.id === editingInstId);
+    if (previous && previous.paidCount !== paidCount && !confirmPaidCount(instProduct, paidCount)) return;
+
     await saveInstallment({
       id: editingInstId,
       productName: instProduct.trim(),
@@ -261,7 +266,7 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
       startYearMonth: instStartYM,
       paymentDay: Math.max(1, Math.min(31, Number(instPayDay) || 10)),
       totalCount,
-      paidCount: Math.max(0, Math.min(totalCount, Math.round(Number(instPaidCount) || 0))),
+      paidCount,
     });
     setInstModalOpen(false);
   };
@@ -593,7 +598,11 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
                             type="button"
                             className="icon-btn"
                             aria-label="カードを削除"
-                            onClick={() => card.id && deleteCard(card.id)}
+                            onClick={() => {
+                              if (card.id && confirmRemoval(card.name, 'このカードの請求履歴も削除され、固定費との紐付けが解除されます。')) {
+                                void deleteCard(card.id);
+                              }
+                            }}
                           >
                             <Trash2 size={15} color="var(--expense)" />
                           </button>
@@ -674,6 +683,7 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
                                 className="btn btn-secondary btn-sm"
                                 style={{ flex: 1, padding: '0 8px' }}
                                 onClick={() =>
+                                  confirmStatus(card.name, bill.paymentDate, bill.isPaid ? '未払い' : '支払い済み') &&
                                   toggleCardBillPaid(bill.id!, !bill.isPaid, !bill.isPaid)
                                 }
                               >
@@ -790,7 +800,11 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
                           type="button"
                           className="icon-btn"
                           aria-label="分割払いを削除"
-                          onClick={() => plan.id && deleteInstallment(plan.id)}
+                          onClick={() => {
+                              if (plan.id && confirmRemoval(plan.productName, '残りの分割払いも予定から削除されます。')) {
+                                void deleteInstallment(plan.id);
+                              }
+                            }}
                         >
                           <Trash2 size={15} color="var(--expense)" />
                         </button>
@@ -837,7 +851,7 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
                       <button
                         type="button"
                         className="btn btn-secondary btn-sm btn-block"
-                        onClick={() => updateInstallmentPaidCount(plan.id!, m.paidCount + 1)}
+                        onClick={() => confirmPaidCount(plan.productName, m.paidCount + 1) && updateInstallmentPaidCount(plan.id!, m.paidCount + 1)}
                       >
                         <Check size={14} /> 1回分を支払い済みにする（{m.paidCount + 1}/
                         {plan.totalCount}）
@@ -986,7 +1000,11 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
                                   type="button"
                                   className="icon-btn"
                                   aria-label="固定費を削除"
-                                  onClick={() => fc.id && deleteFixedCost(fc.id)}
+                                  onClick={() => {
+                              if (fc.id && confirmRemoval(fc.name, 'この固定費の月別設定も削除されます。')) {
+                                void deleteFixedCost(fc.id);
+                              }
+                            }}
                                 >
                                   <Trash2 size={15} color="var(--expense)" />
                                 </button>
@@ -1056,7 +1074,8 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
                                     type="button"
                                     className="btn btn-secondary btn-sm"
                                     onClick={() =>
-                                      toggleFixedCostPaid(fc.id!, targetYM, !isPaid, !isPaid)
+                                      confirmStatus(fc.name, targetYM, isPaid ? '未払い' : '支払い済み') &&
+                                  toggleFixedCostPaid(fc.id!, targetYM, !isPaid, !isPaid)
                                     }
                                   >
                                     {isPaid ? '未払いへ戻す' : '支払済にする'}
@@ -1117,7 +1136,11 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
                                   type="button"
                                   className="icon-btn"
                                   aria-label="固定費を削除"
-                                  onClick={() => fc.id && deleteFixedCost(fc.id)}
+                                  onClick={() => {
+                              if (fc.id && confirmRemoval(fc.name, 'この固定費の月別設定も削除されます。')) {
+                                void deleteFixedCost(fc.id);
+                              }
+                            }}
                                 >
                                   <Trash2 size={15} color="var(--expense)" />
                                 </button>
@@ -1249,7 +1272,11 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
                             type="button"
                             className="icon-btn"
                             aria-label="収入を削除"
-                            onClick={() => inc.id && deleteIncome(inc.id)}
+                            onClick={() => {
+                              if (inc.id && confirmRemoval(inc.sourceName, 'この入金の月別設定も削除されます。')) {
+                                void deleteIncome(inc.id);
+                              }
+                            }}
                           >
                             <Trash2 size={15} color="var(--expense)" />
                           </button>
@@ -1330,6 +1357,7 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
                                 className="btn btn-secondary btn-sm"
                                 style={{ flex: 1, padding: '0 8px' }}
                                 onClick={() =>
+                                  confirmStatus(inc.sourceName, targetYM, isReceived ? '未入金' : '入金済み') &&
                                   toggleIncomeReceived(inc.id!, targetYM, !isReceived, !isReceived)
                                 }
                               >
@@ -1568,7 +1596,9 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
                 type="button"
                 className={`switch-toggle ${billPaid ? 'on' : ''}`}
                 aria-label="支払い済みの切替"
-                onClick={() => setBillPaid((v) => !v)}
+                onClick={() => {
+                  if (billTargetCard && confirmStatus(billTargetCard.name, targetYM, billPaid ? '未払い' : '支払い済み')) setBillPaid(!billPaid);
+                }}
               />
             </div>
           </div>
@@ -2160,7 +2190,9 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
                 type="button"
                 className={`switch-toggle ${monthlyIncReceived ? 'on' : ''}`}
                 aria-label="入金済みの切替"
-                onClick={() => setMonthlyIncReceived((v) => !v)}
+                onClick={() => {
+                  if (monthlyIncTarget && confirmStatus(monthlyIncTarget.sourceName, targetYM, monthlyIncReceived ? '未入金' : '入金済み')) setMonthlyIncReceived(!monthlyIncReceived);
+                }}
               />
             </div>
           </div>
