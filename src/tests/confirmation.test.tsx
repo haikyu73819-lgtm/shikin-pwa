@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { PaymentsView } from '../views/PaymentsView';
+import { ConfirmationProvider } from '../components/confirmChange';
 import * as actions from '../db/actions';
 import { DEFAULT_SETTINGS } from '../db/database';
 import type { AllFinancialData } from '../types/models';
@@ -13,34 +14,39 @@ const data: AllFinancialData = {
 };
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
-it('削除と支払い変更はキャンセルでき、承認後だけ書き込む', () => {
-  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+it('削除と支払い変更はキャンセルでき、承認後だけ書き込む', async () => {
+  HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  HTMLDialogElement.prototype.close = function () { this.open = false; };
   const remove = vi.spyOn(actions, 'deleteCard').mockResolvedValue(undefined);
   const change = vi.spyOn(actions, 'toggleCardBillPaid').mockResolvedValue(undefined);
-  render(<PaymentsView data={data} today="2026-12-01" />);
+  render(<ConfirmationProvider><PaymentsView data={data} today="2026-12-01" /></ConfirmationProvider>);
   const del = screen.getByRole('button', {name: 'カードを削除'});
   const pay = screen.getByRole('button', {name: '済へ'});
-  fireEvent.click(del);
-  expect(confirm).toHaveBeenLastCalledWith(expect.stringContaining('テストカード'));
+  for (const [trigger, label] of [[del, 'テストカード'], [pay, '支払い済み']] as const) {
+    fireEvent.click(trigger);
+    const dialog = screen.getByRole('alertdialog');
+    expect(dialog).toHaveTextContent(label);
+    expect(remove).not.toHaveBeenCalled();
+    expect(change).not.toHaveBeenCalled();
+    await act(async () => { fireEvent.click(within(dialog).getByText('キャンセル')); });
+    expect(remove).not.toHaveBeenCalled();
+    expect(change).not.toHaveBeenCalled();
+  }
   fireEvent.click(pay);
-  expect(confirm).toHaveBeenLastCalledWith(expect.stringContaining('支払い済み'));
-  expect(remove).not.toHaveBeenCalled();
-  expect(change).not.toHaveBeenCalled();
-  confirm.mockReturnValue(true);
-  fireEvent.click(pay);
+  await act(async () => { fireEvent.click(screen.getByText('変更する')); });
   fireEvent.click(del);
+  await act(async () => { fireEvent.click(screen.getByText('削除する')); });
   expect(change).toHaveBeenCalledWith(2, true, true);
   expect(remove).toHaveBeenCalledWith(1);
 });
 
 it('金額だけの編集は確認なしで保存できる', async () => {
-  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
   const save = vi.spyOn(actions, 'upsertCardBill').mockResolvedValue(2);
-  render(<PaymentsView data={data} today="2026-12-01" />);
+  render(<ConfirmationProvider><PaymentsView data={data} today="2026-12-01" /></ConfirmationProvider>);
   fireEvent.click(screen.getByRole('button', {name: '金額を編集'}));
   const dialog = screen.getByRole('dialog');
   fireEvent.change(within(dialog).getByRole('spinbutton'), {target: {value: '700'}});
   await act(async () => { fireEvent.submit(dialog.querySelector('form')!); });
-  expect(confirm).not.toHaveBeenCalled();
+  expect(screen.queryByRole('alertdialog')).toBeNull();
   expect(save).toHaveBeenCalledWith(expect.objectContaining({amount: 700, isPaid: false}));
 });

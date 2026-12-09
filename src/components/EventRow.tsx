@@ -1,5 +1,5 @@
 import React from 'react';
-import { confirmPaidCount, confirmStatus } from './confirmChange';
+import { useConfirmation } from './confirmChange';
 import { CheckCircle2, Circle, AlertTriangle } from 'lucide-react';
 import { formatCurrency, formatShortDate } from '../logic/dateUtils';
 import type { ProjectedEvent } from '../types/models';
@@ -17,6 +17,7 @@ export const EventRow: React.FC<EventRowProps> = ({
   showBalanceAfter = false,
   onToggleComplete,
 }) => {
+  const { confirmStatus, confirmPaidCount } = useConfirmation();
   const isIncome = event.type === 'income';
   const amountClass = !event.isConfirmed
     ? 'text-tentative'
@@ -41,13 +42,13 @@ export const EventRow: React.FC<EventRowProps> = ({
       {onToggleComplete && (
         <button
           type="button"
-          onClick={() => {
+          onClick={async () => {
             const nextStatus = isIncome
               ? (event.isCompleted ? '未入金' : '入金済み')
               : (event.isCompleted ? '未払い' : '支払い済み');
             const confirmed = event.sourceType === 'installment' && event.installmentIndex !== undefined
-              ? confirmPaidCount(event.title, event.installmentIndex - Number(event.isCompleted))
-              : confirmStatus(event.title, event.date, nextStatus);
+              ? await confirmPaidCount(event.title, event.installmentIndex - Number(event.isCompleted))
+              : await confirmStatus(event.title, event.date, nextStatus);
             if (confirmed) onToggleComplete(event);
           }}
           aria-label={`${event.title}を${event.isCompleted ? '未完了' : '完了'}に切り替え`}

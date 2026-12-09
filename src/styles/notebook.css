@@ -71,3 +71,12 @@
   .account-strip { padding-inline: 30px; }
   .bottom-nav { border-radius: 18px 18px 0 0; border: 1px solid var(--border); }
 }
+
+.change-dialog { width: min(360px, calc(100% - 32px)); padding: 22px; border: 1px solid var(--border); border-radius: 18px; background: var(--bg-card); color: var(--text-primary); box-shadow: 0 14px 64px #101d1740; }
+.change-dialog::backdrop { background: #101d178c; }
+.change-dialog h2 { margin: 0; font-size: 18px; overflow-wrap: anywhere; }
+.change-dialog p { color: var(--text-secondary); margin: 10px 0 20px; overflow-wrap: anywhere; }
+.change-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.change-actions button { min-height: 46px; border-radius: 10px; background: var(--bg-subtle); font-weight: 600; }
+.change-actions .remove { background: #a93532; color: white; }
+.change-actions .approve { background: #365f49; color: white; }
