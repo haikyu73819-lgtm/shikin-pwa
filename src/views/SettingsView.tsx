@@ -1,14 +1,5 @@
 import React, { useState } from 'react';
-import {
-  ChevronRight,
-  CreditCard,
-  Moon,
-  Repeat,
-  ShieldCheck,
-  Sun,
-  Monitor,
-  Wallet,
-} from 'lucide-react';
+import { ChevronRight, CreditCard, Moon, Repeat, ShieldCheck, Sun, Monitor, Wallet } from 'lucide-react';
 import { updateSettingsFields } from '../db/actions';
 import { formatCurrency, formatDateTimeJST } from '../logic/dateUtils';
 import type { AllFinancialData, ThemeMode } from '../types/models';
@@ -26,6 +17,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onNavigatePayments,
 }) => {
   const { settings } = data;
+  const [icon, setIcon] = useState(1);
+  const [message, setMessage] = useState('');
   const [reserveInput, setReserveInput] = useState(String(settings.minReserveBalance));
   const [savedNotice, setSavedNotice] = useState(false);
 
@@ -194,6 +187,79 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
       </div>
 
+      <section className="card">
+        <h2 className="section-title">支払いアイコン</h2>
+        <select
+          aria-label="アイコンの種類"
+          className="form-select"
+          value={icon}
+          onChange={(e) => {
+            setIcon(+e.target.value);
+            setMessage('');
+          }}
+        >
+          {['PayPay', 'ヨドバシ', 'ペイディ', 'povo', 'その他'].map((name, i) => (
+            <option key={name} value={i + 1}>
+              {name}
+            </option>
+          ))}
+        </select>
+        <p className="muted">この端末のみ · PNG、JPEG、WebP（500KB以下）</p>
+        <input
+          aria-label="アイコン画像"
+          type="file"
+          accept="image/png,image/jpeg,image/webp"
+          style={{ maxWidth: '100%' }}
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            if (!file) return;
+            if (file.size > 500000 || !['image/png', 'image/jpeg', 'image/webp'].includes(file.type))
+              return setMessage('形式とサイズを確認してください');
+            const reader = new FileReader();
+            reader.onload = () => {
+              try {
+                localStorage.setItem('shikin-icon-' + icon, String(reader.result));
+                setMessage('登録しました');
+              } catch {
+                setMessage('端末の空き容量を確認してください');
+              }
+            };
+            reader.readAsDataURL(file);
+          }}
+        />
+        <p role="status">{message}</p>
+        <button
+          className="btn btn-secondary"
+          onClick={() => {
+            localStorage.removeItem('shikin-icon-' + icon);
+            setMessage('標準に戻しました');
+          }}
+        >
+          標準に戻す
+        </button>
+      </section>
+      <section className="card">
+        <h2 className="section-title">データ管理 · 反映履歴</h2>
+        <p className="muted">
+          更新後の自動反映と手動調整を最新100件まで表示します。自動反映分は支払い画面で未払い・未入金に戻すと残高も戻り、再度「済」にするまで保留します。手動調整以前の分は対象外です。
+        </p>
+        {!settings.history?.length && <p>まだ履歴はありません</p>}
+        {settings.history
+          ?.slice()
+          .reverse()
+          .map((h, i) => (
+            <div key={i} className="row">
+              <span>
+                {h.title}
+                <div className="muted">{h.date}</div>
+              </span>
+              <div>
+                {formatCurrency(h.delta, true)}
+                <div className="muted">残高 {formatCurrency(h.balance)}</div>
+              </div>
+            </div>
+          ))}
+      </section>
       {/* プライバシー・保存方式 */}
       <div className="card">
         <div className="section-header" style={{ marginBottom: 6 }}>
