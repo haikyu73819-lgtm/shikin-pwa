@@ -51,3 +51,21 @@ it('セットから外部画像やSVGを読み込まない', () => {
     expect(() => parseIconSet(JSON.stringify(Array(5).fill({ src, x: 50, y: 50, scale: 1 })))).toThrow();
   }
 });
+
+it('透過セットは台紙なしで表示し、従来の位置指定付き写真も読み込める', () => {
+  const src = 'data:image/png;base64,AAAA';
+  const photos = Array(5).fill({ src, x: 48, y: 60, scale: 1.8 });
+  photos[0] = { src, x: 50, y: 50, scale: 1, cutout: 'dark' };
+  const saved = JSON.stringify(parseIconSet(JSON.stringify(photos)));
+  localStorage.setItem(iconSetKey, saved);
+  const { container } = render(
+    <>
+      <PaymentImage name="PayPay" />
+      <PaymentImage name="ヨドバシ" />
+    </>
+  );
+  expect(container.querySelector('.payment-cutout')).toHaveAttribute('data-tone', 'dark');
+  expect(container.querySelector('.payment-cutout img')).toHaveAttribute('src', src);
+  expect(container.querySelector('.photo-frame img')).toHaveStyle({ height: '180%' });
+  expect(localStorage.getItem(iconSetKey)).toBe(saved);
+});

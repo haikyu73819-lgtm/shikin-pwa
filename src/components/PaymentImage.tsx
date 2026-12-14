@@ -11,13 +11,13 @@ function iconSlot(name: string) {
   return 5;
 }
 
-type IconPhoto = { src: string; x: number; y: number; scale: number };
+type IconPhoto = { src: string; x: number; y: number; scale: number; cutout?: 'standard' | 'dark' };
 const localImage = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/i;
 
 export function parseIconSet(raw: string): IconPhoto[] {
   const items = JSON.parse(raw);
   if (!Array.isArray(items) || items.length !== iconNames.length) throw Error('Invalid icon count');
-  return items.map(({ src, x, y, scale }) => {
+  return items.map(({ src, x, y, scale, cutout }) => {
     if (
       typeof src !== 'string' ||
       !localImage.test(src) ||
@@ -30,7 +30,10 @@ export function parseIconSet(raw: string): IconPhoto[] {
       scale > 4
     )
       throw Error('Invalid local icon');
-    return { src, x, y, scale };
+    // Keep the original crop fields for sets imported by earlier versions.
+    const item: IconPhoto = { src, x, y, scale };
+    if (cutout === 'standard' || cutout === 'dark') item.cutout = cutout;
+    return item;
   });
 }
 
@@ -72,6 +75,13 @@ export function PaymentImage({ name }: { name: string }) {
 
   const photo = readIconSet()?.[slot - 1];
   if (!photo || failed === photo.src) return null;
+  if (photo.cutout) {
+    return (
+      <span className="payment-image payment-cutout" data-tone={photo.cutout} aria-hidden="true">
+        <img alt="" src={photo.src} onError={() => setFailed(photo.src)} />
+      </span>
+    );
+  }
   return (
     <span className="payment-image photo-frame" aria-hidden="true">
       <img

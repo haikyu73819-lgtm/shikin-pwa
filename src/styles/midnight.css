@@ -1267,7 +1267,7 @@ main > .month {
   .payment-entry > div:nth-child(2) > div {
     width: 100%;
   }
-  .payment-entry > div:first-child {
+  .payment-entry > div:first-child:not(:has(.payment-cutout)) {
     flex-wrap: wrap;
   }
 }
@@ -1325,9 +1325,7 @@ main > .month {
   position: relative;
   width: 34px;
   height: 52px;
-  background: #e9eaef;
   overflow: hidden;
-  border-radius: 2px 2px 9px 2px;
 }
 .photo-frame img {
   position: absolute;
@@ -1335,5 +1333,40 @@ main > .month {
   left: 50%;
   width: auto;
   max-width: none;
-  mix-blend-mode: multiply;
+}
+
+.payment-label:has(> .payment-cutout) {
+  column-gap: 8px;
+  overflow-wrap: anywhere;
+}
+.payment-label:has(> .payment-cutout) > .text-secondary {
+  word-break: keep-all;
+}
+.payment-label:has(> .payment-cutout) + div:has(.icon-btn) {
+  align-self: center;
+  flex-shrink: 0;
+}
+
+/* Keep the transparent cutout optically centered across both lines of text. */
+.payment-cutout {
+  --icon-size: clamp(38px, 11vw, 46px);
+  display: grid;
+  place-items: center;
+  grid-template: 100% / 100%;
+  width: var(--icon-size);
+  height: calc(var(--icon-size) + 4px);
+}
+.payment-cutout img {
+  height: calc(var(--icon-size) * 1.21);
+  width: auto;
+  max-width: none;
+  grid-area: 1 / 1;
+  transform: rotate(40deg);
+  filter: brightness(var(--photo-light, 1)) drop-shadow(0 1px 1px rgb(0 0 0 / 22%));
+}
+:root:not([data-theme='light']) .payment-cutout[data-tone='dark'] {
+  --photo-light: 1.55;
+}
+.icon-list .payment-cutout {
+  --icon-size: clamp(32px, 10.5vw, 44px);
 }
