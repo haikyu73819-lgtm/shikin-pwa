@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="132" height="132" viewBox="0 0 132 132" fill="none">
+<defs>
+  <g id="marks" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">
+    <g transform="translate(33 33) rotate(-20)">
+      <path d="M0 9-10-1Q-15-10-7-12Q-2-14 0-8Q2-14 7-12Q15-10 10-1Z"/>
+      <path d="M0 13v3"/>
+    </g>
+    <g transform="translate(99 33) rotate(-20)">
+      <path d="M-12-6-7 2 0-11 7 2 12-6 9 10H-9Z M-9 14H9"/>
+    </g>
+    <g transform="translate(33 99) rotate(-20)">
+      <path d="M0-13 8 0 0 13-8 0Z M0-5 3 0 0 5-3 0Z"/>
+    </g>
+    <g transform="translate(99 99) rotate(-20)">
+      <path d="M0-15Q3-3 15 0Q3 3 0 15Q-3 3-15 0Q-3-3 0-15Z"/>
+      <circle r="1.1"/>
+    </g>
+    <path d="M66 2l3 5-3 5-3-5zM2 66l5-3 5 3-5 3zM120 66l5-3 5 3-5 3zM66 120l3 5-3 5-3-5z"/>
+  </g>
+</defs>
+<use href="#marks" stroke="#ffffff" transform="translate(0 1.1)" opacity=".88"/>
+<use href="#marks" stroke="#a4a5af" opacity=".50"/>
+</svg>

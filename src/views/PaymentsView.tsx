@@ -1,3 +1,4 @@
+import { PaymentImage } from '../components/PaymentImage';
 import { useConfirmation } from '../components/confirmChange';
 import React, { useState } from 'react';
 import {
@@ -80,6 +81,7 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
   const { confirmRemoval, confirmStatus, confirmPaidCount } = useConfirmation();
   const [subTab, setSubTab] = useState<PaymentSubTab>(initialSubTab);
   const [targetYM, setTargetYM] = useState(() => toYearMonth(today));
+  const bills = data.cardBills.filter(b=>b.yearMonth===targetYM);
 
   // --- カード登録・編集モーダル ---
   const [cardModalOpen, setCardModalOpen] = useState(false);
@@ -484,9 +486,9 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
       {/* 対象月セレクター（分割払い以外） */}
       {subTab !== 'installments' && (
         <div
-          className="card"
+          className="month"
           style={{
-            padding: '10px 14px',
+            padding: '0 2px',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
@@ -503,7 +505,7 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
           <div style={{ textAlign: 'center' }}>
             <div style={{ fontWeight: 700, fontSize: 15 }}>{formatYearMonthJP(targetYM)}</div>
             <div className="text-muted" style={{ fontSize: 11 }}>
-              対象月の金額・ステータスを管理
+              対象月
             </div>
           </div>
           <button
@@ -517,6 +519,11 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
         </div>
       )}
 
+      {subTab === 'cards' && <section className="pay-summary">
+        <div className="eyebrow">請求合計 · {formatYearMonthJP(targetYM)}</div>
+        <div className="pay-total">{formatCurrency(bills.reduce((a,b)=>a+b.amount,0))}</div>
+        <div className="muted">未払い {formatCurrency(bills.reduce((a,b)=>a+(b.isPaid?0:b.amount),0))} · 未確定 {bills.filter(b=>!b.isConfirmed).length} 件</div>
+      </section>}
       {/* === 1. クレジットカード・ペイディ === */}
       {subTab === 'cards' && (
         <>
@@ -558,7 +565,7 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
                   );
                   return (
                     <div
-                      key={card.id}
+                      key={card.id} className="payment-entry"
                       style={{
                         padding: 14,
                         borderRadius: 14,
@@ -576,8 +583,9 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
                           gap: 8,
                         }}
                       >
-                        <div>
-                          <div style={{ fontWeight: 700, fontSize: 15 }}>{card.name}</div>
+                        <div className="payment-label">
+                          <PaymentImage name={card.name} />
+                          <div style={{ fontWeight: 600 }}>{card.name}</div>
                           <div className="text-secondary" style={{ fontSize: 11 }}>
                             {card.closingDay
                               ? `${card.closingDay === 31 ? '月末' : `${card.closingDay}日`}締め`
@@ -779,7 +787,8 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
                         gap: 8,
                       }}
                     >
-                      <div>
+                      <div className="payment-label">
+                        <PaymentImage name={plan.providerName} />
                         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                           <strong style={{ fontSize: 15 }}>{plan.productName}</strong>
                           {m.isCompleted && <span className="badge badge-income">完済</span>}
@@ -822,7 +831,7 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
                         }}
                       >
                         <span>
-                          進捗：{m.paidCount} / {plan.totalCount} 回（残り {m.remainingCount} 回）
+                          完済後は月 {formatCurrency(plan.monthlyAmount)} 減<br/>進捗：{m.paidCount} / {plan.totalCount} 回（残り {m.remainingCount} 回）
                         </span>
                         <strong>{m.progressPercent}%</strong>
                       </div>
@@ -982,7 +991,8 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
                                 gap: 8,
                               }}
                             >
-                              <div>
+                              <div className="payment-label">
+                                <PaymentImage name={fc.name} />
                                 <div style={{ fontWeight: 700, fontSize: 15 }}>{fc.name}</div>
                                 <div className="text-secondary" style={{ fontSize: 11 }}>
                                   {freqLabel} ／ {methodLabel}
@@ -1109,7 +1119,8 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
                               className="event-row"
                               style={{ justifyContent: 'space-between' }}
                             >
-                              <div className="event-left">
+                              <div className="event-left payment-label">
+                                <PaymentImage name={fc.name} />
                                 <div className="event-title">{fc.name}</div>
                                 <div className="event-meta">
                                   <span>

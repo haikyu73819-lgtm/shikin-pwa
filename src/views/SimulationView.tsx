@@ -1,3 +1,6 @@
+import { Forecast } from '../components/Forecast';
+import { calculateProjection } from '../logic/cashflow';
+import { diffMonths, toYearMonth } from '../logic/dateUtils';
 import React, { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, ArrowRight, Calculator, CheckCircle2, Info } from 'lucide-react';
 import { simulateCardPurchase } from '../logic/cashflow';
@@ -18,23 +21,17 @@ interface SimulationViewProps {
 const INSTALLMENT_OPTIONS = [1, 2, 3, 6, 10, 12, 24];
 const QUICK_AMOUNTS = [3000, 5000, 10000, 30000, 50000];
 
-export const SimulationView: React.FC<SimulationViewProps> = ({
-  data,
-  today,
-  onGoToPayments,
-}) => {
+export const SimulationView: React.FC<SimulationViewProps> = ({ data, today, onGoToPayments }) => {
   const [selectedCardId, setSelectedCardId] = useState<number>(data.cards[0]?.id ?? 0);
   const [amountStr, setAmountStr] = useState('');
   const [purchaseDate, setPurchaseDate] = useState(today);
   const [installmentCount, setInstallmentCount] = useState(1);
   const [firstPaymentDate, setFirstPaymentDate] = useState(today);
 
-  const selectedCard = useMemo(
-    () => data.cards.find((c) => c.id === selectedCardId) ?? data.cards[0] ?? null,
-    [data.cards, selectedCardId]
-  );
-
+  const selectedCard = data.cards.find((c) => c.id === selectedCardId);
+  const available = calculateProjection(data, today).spendable.untilNextPayday;
   useEffect(() => {
+    if (!selectedCard) setFirstPaymentDate(purchaseDate);
     if (purchaseDate && selectedCard && selectedCard.id !== undefined) {
       if (selectedCardId !== selectedCard.id) {
         setSelectedCardId(selectedCard.id);
@@ -51,62 +48,69 @@ export const SimulationView: React.FC<SimulationViewProps> = ({
 
   const numericAmount = Number(amountStr);
   const invalidAmount = !Number.isSafeInteger(numericAmount) || numericAmount <= 0;
-  const invalidDate = !purchaseDate || !firstPaymentDate || purchaseDate < today || firstPaymentDate < purchaseDate;
+  const invalidDate =
+    !purchaseDate || !firstPaymentDate || purchaseDate < today || firstPaymentDate < purchaseDate;
 
-  const result = useMemo(() => {
-    if (!selectedCard || selectedCard.id === undefined || invalidAmount || invalidDate) return null;
-    return simulateCardPurchase(
-      data,
-      {
-        cardId: selectedCard.id,
-        amount: numericAmount,
-        purchaseDate,
-        installmentCount,
-        firstPaymentDate,
-      },
-      today
-    );
-  }, [data, selectedCard, numericAmount, purchaseDate, installmentCount, firstPaymentDate, today, invalidAmount, invalidDate]);
-
-  if (data.cards.length === 0) {
-    return (
-      <div className="card">
-        <div className="empty-state">
-          <Calculator size={28} color="var(--accent)" style={{ marginBottom: 8 }} />
-          <div>シミュレーションを使うには、先にカードまたはペイディを登録してください。</div>
-          <button
-            type="button"
-            className="btn btn-primary"
-            style={{ marginTop: 14 }}
-            onClick={onGoToPayments}
-          >
-            支払い画面でカードを登録する
-          </button>
-        </div>
-      </div>
-    );
-  }
+  const results = useMemo(() => {
+    if (invalidAmount || invalidDate || data.settings.currentBalance === null) return null;
+    const count = installmentCount === 1 ? 3 : installmentCount;
+    const horizon = diffMonths(toYearMonth(today), toYearMonth(firstPaymentDate)) + count + 1;
+    const simulate = (n: number) =>
+      simulateCardPurchase(
+        data,
+        {
+          cardId: selectedCard?.id ?? 0,
+          amount: numericAmount,
+          purchaseDate,
+          installmentCount: n,
+          firstPaymentDate,
+        },
+        today,
+        horizon
+      );
+    return { single: simulate(1), parts: simulate(count), count };
+  }, [
+    data,
+    invalidAmount,
+    invalidDate,
+    today,
+    purchaseDate,
+    firstPaymentDate,
+    selectedCard,
+    installmentCount,
+    numericAmount,
+  ]);
+  const result = installmentCount === 1 ? results?.single : results?.parts;
+  const minimum = (p: ReturnType<typeof calculateProjection>) =>
+    p.events.reduce((m, e) => Math.min(m, e.balanceAfter), p.currentBalance);
 
   return (
     <>
+      <section className="pay-summary">
+        <div className="eyebrow">自由に使える金額</div>
+        <div className="pay-total">
+          {data.settings.currentBalance === null ? '残高未登録' : formatCurrency(available)}
+        </div>
+      </section>
       <div className="card">
         <div className="section-header">
           <h2 className="section-title">
-            <Calculator size={16} color="var(--accent)" /> カード利用シミュレーション
+            <Calculator size={16} color="var(--accent)" /> 購入シミュレーション
           </h2>
           <span className="badge badge-accent">データ変更なし</span>
         </div>
 
         <div className="form-group">
           <label className="form-label" htmlFor="sim-card">
-            利用するカード
+            支払い方法
           </label>
           <select
             id="sim-card"
             className="form-select"
-            value={selectedCard?.id ?? ''}
+            value={selectedCard?.id ?? 0}
             onChange={(e) => setSelectedCardId(Number(e.target.value))}
           >
+            <option value={0}>直接払い（カードなし）</option>
             {data.cards.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.name}
@@ -115,6 +119,11 @@ export const SimulationView: React.FC<SimulationViewProps> = ({
           </select>
         </div>
 
+        {!data.cards.length && (
+          <button className="btn btn-secondary" onClick={onGoToPayments}>
+            カードを登録
+          </button>
+        )}
         <div className="form-group">
           <label className="form-label" htmlFor="sim-amount">
             購入予定金額（円）
@@ -131,12 +140,7 @@ export const SimulationView: React.FC<SimulationViewProps> = ({
           />
           <div className="chip-row" style={{ marginTop: 6 }}>
             {QUICK_AMOUNTS.map((v) => (
-              <button
-                key={v}
-                type="button"
-                className="chip"
-                onClick={() => setAmountStr(String(v))}
-              >
+              <button key={v} type="button" className="chip" onClick={() => setAmountStr(String(v))}>
                 +¥{v.toLocaleString('ja-JP')}
               </button>
             ))}
@@ -179,7 +183,7 @@ export const SimulationView: React.FC<SimulationViewProps> = ({
 
         <div className="form-group" style={{ marginBottom: 4 }}>
           <label className="form-label" htmlFor="sim-pay-date">
-            初回引き落とし予定日（締め日から自動計算・変更可）
+            初回支払日（開始月・日を指定）
           </label>
           <input
             id="sim-pay-date"
@@ -189,17 +193,59 @@ export const SimulationView: React.FC<SimulationViewProps> = ({
             min={purchaseDate || today}
             onChange={(e) => setFirstPaymentDate(e.target.value)}
           />
-          {invalidDate && <p role="status" className="text-danger">購入予定日は今日以降、引き落とし日は購入日以降を選んでください。</p>}
-          {amountStr && invalidAmount && <p role="status" className="text-danger">購入金額は1円以上の整数で入力してください。</p>}
+          {invalidDate && (
+            <p role="status" className="text-danger">
+              購入予定日は今日以降、引き落とし日は購入日以降を選んでください。
+            </p>
+          )}
+          {amountStr && invalidAmount && (
+            <p role="status" className="text-danger">
+              購入金額は1円以上の整数で入力してください。
+            </p>
+          )}
         </div>
       </div>
 
       {/* シミュレーション結果 */}
+      {data.settings.currentBalance === null && (
+        <div className="callout">設定で口座残高を登録すると試算できます。</div>
+      )}
+      {results && result && (
+        <section className="card">
+          <h2 className="section-title">最低予測残高</h2>
+          <p className="muted">
+            購入前 {formatCurrency(minimum(result.beforeProjection))} · 同じ初回支払日で比較
+          </p>
+          {[
+            [results.single, '一括'],
+            [results.parts, results.count + '回払い（手数料別）'],
+          ].map(([r, label]) => {
+            if (typeof r === 'string') return null;
+            return (
+              <div key={String(label)} className="row">
+                <span>
+                  {String(label)}
+                  {r.firstShortfall && <div className="negative">{r.firstShortfall.date} 不足</div>}
+                </span>
+                <strong>{formatCurrency(minimum(r.afterProjection))}</strong>
+              </div>
+            );
+          })}
+          <h3>購入後の月末残高 · {installmentCount}回払い</h3>
+          <Forecast
+            projection={result.afterProjection}
+            months={Math.max(
+              4,
+              diffMonths(toYearMonth(today), result.firstPaymentYearMonth) + results.count + 2
+            )}
+          />
+        </section>
+      )}
       {result && (
         <div className={`card ${result.hasShortfall ? 'card-danger' : 'card-accent'}`}>
           <div className="section-header">
             <h2 className="section-title">
-              {result.hasShortfall ? (
+              {result.hasShortfall || result.afterProjection.currentBalance < 0 ? (
                 <>
                   <AlertTriangle size={18} color="var(--danger)" />
                   <span className="text-danger">残高不足が発生します</span>
@@ -211,45 +257,46 @@ export const SimulationView: React.FC<SimulationViewProps> = ({
                 </>
               )}
             </h2>
-            <span className="badge badge-accent">
-              {formatShortDate(result.firstPaymentDate)}
-            </span>
+            <span className="badge badge-accent">{formatShortDate(result.firstPaymentDate)}</span>
           </div>
 
+          {result.afterProjection.currentBalance < 0 && (
+            <p className="negative">
+              {today} 現在 {formatCurrency(-result.afterProjection.currentBalance)} 不足しています
+            </p>
+          )}
           {result.isInstallmentEstimate && (
             <div className="note-box" style={{ marginBottom: 12, display: 'flex', gap: 6 }}>
               <Info size={15} style={{ flexShrink: 0, marginTop: 2 }} />
               <span>
-                分割手数料を含まない概算です（初回{' '}
-                {formatCurrency(result.monthlyAddition)}／計{installmentCount}回）。
+                分割手数料を含まない概算です（初回 {formatCurrency(result.monthlyAddition)}／計
+                {installmentCount}回）。
               </span>
             </div>
           )}
 
-          {/* 請求予定額の変化 */}
-          <div className="stat-tile" style={{ background: 'var(--bg-card)', marginBottom: 10 }}>
-            <span className="stat-label">
-              {result.cardName}（{formatYearMonthJP(result.firstPaymentYearMonth)}）の請求予定額
-            </span>
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 8,
-                flexWrap: 'wrap',
-                marginTop: 4,
-              }}
-            >
-              <span className="amount-md text-secondary">
-                {formatCurrency(result.beforeBillAmount)}
+          {selectedCard && (
+            <div className="stat-tile" style={{ background: 'var(--bg-card)', marginBottom: 10 }}>
+              <span className="stat-label">
+                {result.cardName}（{formatYearMonthJP(result.firstPaymentYearMonth)}）の請求予定額
               </span>
-              <ArrowRight size={16} color="var(--text-muted)" />
-              <span className="amount-lg text-expense">
-                {formatCurrency(result.afterBillAmount)}
-              </span>
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 8,
+                  flexWrap: 'wrap',
+                  marginTop: 4,
+                }}
+              >
+                <span className="amount-md text-secondary">
+                  {formatCurrency(result.beforeBillAmount)}
+                </span>
+                <ArrowRight size={16} color="var(--text-muted)" />
+                <span className="amount-lg text-expense">{formatCurrency(result.afterBillAmount)}</span>
+              </div>
             </div>
-          </div>
-
+          )}
           {/* 引き落とし後の予測残高 */}
           <div className="stat-tile" style={{ background: 'var(--bg-card)', marginBottom: 10 }}>
             <span className="stat-label">
@@ -284,7 +331,10 @@ export const SimulationView: React.FC<SimulationViewProps> = ({
               <ol>
                 {result.scheduledPaymentDates.map((payment, index) => (
                   <li key={payment.date}>
-                    <span>{index + 1}回目　<time dateTime={payment.date}>{payment.date.replace(/-/g, '/')}</time></span>
+                    <span>
+                      {index + 1}回目　
+                      <time dateTime={payment.date}>{payment.date.replace(/-/g, '/')}</time>
+                    </span>
                     <strong>{formatCurrency(payment.amount)}</strong>
                   </li>
                 ))}
@@ -295,13 +345,9 @@ export const SimulationView: React.FC<SimulationViewProps> = ({
           <div className="grid-2" style={{ marginBottom: result.firstShortfall ? 10 : 0 }}>
             <div className="stat-tile" style={{ background: 'var(--bg-card)' }}>
               <span className="stat-label">今月末まで使える金額</span>
-              <div className="amount-md">
-                {formatCurrency(result.spendableAfter.untilMonthEnd)}
-              </div>
+              <div className="amount-md">{formatCurrency(result.spendableAfter.untilMonthEnd)}</div>
               <span
-                className={
-                  result.spendableDiffMonthEnd < 0 ? 'text-expense' : 'text-secondary'
-                }
+                className={result.spendableDiffMonthEnd < 0 ? 'text-expense' : 'text-secondary'}
                 style={{ fontSize: 11 }}
               >
                 変化：{formatCurrency(result.spendableDiffMonthEnd, true)}
@@ -309,13 +355,9 @@ export const SimulationView: React.FC<SimulationViewProps> = ({
             </div>
             <div className="stat-tile" style={{ background: 'var(--bg-card)' }}>
               <span className="stat-label">次の給料日まで</span>
-              <div className="amount-md">
-                {formatCurrency(result.spendableAfter.untilNextPayday)}
-              </div>
+              <div className="amount-md">{formatCurrency(result.spendableAfter.untilNextPayday)}</div>
               <span
-                className={
-                  result.spendableDiffNextPayday < 0 ? 'text-expense' : 'text-secondary'
-                }
+                className={result.spendableDiffNextPayday < 0 ? 'text-expense' : 'text-secondary'}
                 style={{ fontSize: 11 }}
               >
                 変化：{formatCurrency(result.spendableDiffNextPayday, true)}

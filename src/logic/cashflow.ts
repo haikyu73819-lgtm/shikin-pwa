@@ -325,13 +325,13 @@ export function findDueEventsForAutoReflect(
 ): CashflowEvent[] {
   if (data.settings.currentBalance === null) return [];
 
-  const balanceUpdatedDate = isoToDateJST(data.settings.balanceUpdatedAt);
+  const balanceUpdatedDate = data.settings.balanceThrough ?? isoToDateJST(data.settings.balanceUpdatedAt);
   const currentYM = toYearMonth(today);
-  const startYM = addMonths(currentYM, -2);
-  const events = generateCashflowEvents(data, startYM, 4);
+  const startYM = balanceUpdatedDate ? toYearMonth(balanceUpdatedDate) : addMonths(currentYM,-2);
+  const events = generateCashflowEvents(data, startYM, diffMonths(startYM,currentYM)+1);
 
   return events.filter((ev) => {
-    if (!ev.affectsBalance) return false;
+    if (!ev.affectsBalance || data.settings.postings?.[ev.uid]?.held) return false;
     if (ev.amount <= 0) return false;
     if (ev.date > today) return false;
     if (balanceUpdatedDate && ev.date < balanceUpdatedDate) return false;
@@ -544,10 +544,10 @@ export function calculateProjection(
 export function simulateCardPurchase(
   data: AllFinancialData,
   input: SimulationInput,
-  today: string
+  today: string, minimumHorizon = 3
 ): SimulationResult {
   const card = data.cards.find((c) => c.id === input.cardId);
-  const cardName = card?.name ?? '選択カード';
+  const cardName = card?.name ?? '直接払い';
   const count = Math.max(1, Math.floor(input.installmentCount));
   const totalAmount = Math.max(0, Math.round(input.amount));
 
@@ -591,7 +591,7 @@ export function simulateCardPurchase(
     });
   }
 
-  const horizonNeeded = Math.max(3, diffMonths(toYearMonth(today), addMonths(firstYM, count)) + 1);
+  const horizonNeeded = Math.max(minimumHorizon, diffMonths(toYearMonth(today), addMonths(firstYM, count)) + 1);
   // シミュレーション時は翌月・翌々月の引き落としによる残高不足も検知するため warningWindowDays=null
   const beforeProjection = calculateProjection(data, today, [], horizonNeeded, null);
   const afterProjection = calculateProjection(data, today, simulatedEvents, horizonNeeded, null);
@@ -620,6 +620,7 @@ export function simulateCardPurchase(
   const afterBalanceAfterPayment = getBalanceAtDate(afterProjection, input.firstPaymentDate);
 
   return {
+    beforeProjection, afterProjection,
     cardName,
     firstPaymentDate: input.firstPaymentDate,
     firstPaymentYearMonth: firstYM,

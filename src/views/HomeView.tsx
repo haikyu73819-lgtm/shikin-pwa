@@ -1,12 +1,6 @@
+import { Forecast } from '../components/Forecast';
 import React from 'react';
-import {
-  AlertTriangle,
-  ArrowDownLeft,
-  ArrowUpRight,
-  CalendarClock,
-  CheckCircle2,
-  X,
-} from 'lucide-react';
+import { AlertTriangle, CalendarClock, CheckCircle2, X } from 'lucide-react';
 import { HomeOverview } from '../components/HomeOverview';
 import { EventRow } from '../components/EventRow';
 import {
@@ -15,10 +9,7 @@ import {
   toggleIncomeReceived,
   updateInstallmentPaidCount,
 } from '../db/actions';
-import {
-  formatCurrency,
-  formatShortDate,
-} from '../logic/dateUtils';
+import { diffDays, formatCurrency, formatShortDate } from '../logic/dateUtils';
 import type {
   AllFinancialData,
   AutoReflectResult,
@@ -32,7 +23,6 @@ interface HomeViewProps {
   autoReflectedNotice: AutoReflectResult | null;
   onDismissAutoReflectedNotice: () => void;
   onOpenBalanceModal: () => void;
-  onOpenPayments: (section: 'cards' | 'income') => void;
   onNavigateTab: (tab: 'home' | 'calendar' | 'payments' | 'simulation' | 'settings') => void;
 }
 
@@ -42,11 +32,15 @@ export const HomeView: React.FC<HomeViewProps> = ({
   autoReflectedNotice,
   onDismissAutoReflectedNotice,
   onOpenBalanceModal,
-  onOpenPayments,
   onNavigateTab,
 }) => {
   const { settings } = data;
-  const { firstShortfall, spendable, nextWithdrawal } = projection;
+  const { spendable, nextWithdrawal } = projection;
+  const firstShortfall = projection.shortfalls.find(
+    (w) =>
+      diffDays(projection.today, w.date) <= 30 ||
+      (spendable.nextPaydayDate && w.date <= spendable.nextPaydayDate)
+  );
   const hasBalance = settings.currentBalance !== null;
 
   const upcomingEvents = projection.events
@@ -64,9 +58,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
     } else if (ev.sourceType === 'installment' && ev.installmentIndex !== undefined) {
       const targetPlan = data.installments.find((p) => p.id === ev.sourceId);
       if (targetPlan && targetPlan.id !== undefined) {
-        const nextCount = nextCompleted
-          ? ev.installmentIndex
-          : Math.max(0, ev.installmentIndex - 1);
+        const nextCount = nextCompleted ? ev.installmentIndex : Math.max(0, ev.installmentIndex - 1);
         await updateInstallmentPaidCount(targetPlan.id, nextCount);
       }
     }
@@ -79,7 +71,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         <div className="card card-accent" style={{ padding: 14 }}>
           <div className="section-header" style={{ marginBottom: 6 }}>
             <h2 className="section-title" style={{ fontSize: 14 }}>
-              <CheckCircle2 size={16} color="var(--income)" /> 予定日当日の入出金を残高へ自動反映しました
+              <CheckCircle2 size={16} color="var(--income)" /> 期日を迎えた入出金を残高へ自動反映しました
             </h2>
             <button
               type="button"
@@ -93,10 +85,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
             {autoReflectedNotice.appliedEvents.map((ev) => (
-              <div
-                key={ev.uid}
-                style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}
-              >
+              <div key={ev.uid} style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
                 <span className="text-secondary">
                   {formatShortDate(ev.date)} {ev.title}
                   {!ev.isConfirmed ? '（概算）' : ''}
@@ -110,7 +99,12 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </div>
       )}
 
-      {/* 残高不足警告バナー */}
+      <HomeOverview settings={settings} projection={projection} editBalance={onOpenBalanceModal} />
+      {hasBalance && projection.currentBalance < 0 && (
+        <div role="alert" className="callout">
+          {projection.today} 現在 {formatCurrency(-projection.currentBalance)} 不足しています
+        </div>
+      )}
       {hasBalance && firstShortfall && (
         <div className="card card-danger" role="alert">
           <div className="section-header" style={{ marginBottom: 8 }}>
@@ -148,80 +142,65 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </div>
       )}
 
-      <HomeOverview settings={settings} projection={projection} editBalance={onOpenBalanceModal}
-        openPayments={onOpenPayments} simulate={() => onNavigateTab('simulation')} />
-
-      <h2 className="ledger-heading">次の入出金</h2>
-      {/* 次の給料日 & 次の引き落とし日 */}
-      <div className="grid-2">
-        <div className="card" style={{ padding: 14 }}>
-          <div className="stat-label" style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-            <ArrowDownLeft size={14} color="var(--income)" /> 次の給料日
-          </div>
+      <div className="section-head">
+        <h2>次の入出金</h2>
+        <button onClick={() => onNavigateTab('calendar')}>予定を見る</button>
+      </div>
+      <div className="next">
+        <button className="tile" onClick={() => onNavigateTab('calendar')}>
+          <span className="eyebrow">次の給与</span>
           {spendable.nextPaydayDate ? (
             <>
-              <div style={{ fontSize: 14, fontWeight: 700, marginTop: 6 }}>
-                {formatShortDate(spendable.nextPaydayDate)}
-              </div>
-              <div
-                className={`amount-md ${
-                  spendable.nextPaydayConfirmed ? 'text-income' : 'text-tentative'
-                }`}
-                style={{ marginTop: 2 }}
-              >
-                {formatCurrency(spendable.nextPaydayAmount ?? 0, true)}
-              </div>
-              <div className="text-secondary" style={{ fontSize: 11, marginTop: 2 }}>
+              <div className="date">{formatShortDate(spendable.nextPaydayDate)}</div>
+              <strong>{formatCurrency(spendable.nextPaydayAmount ?? 0, true)}</strong>
+              <small>
                 {spendable.nextPaydayTitle}
                 {!spendable.nextPaydayConfirmed && '（概算）'}
-              </div>
+              </small>
             </>
           ) : (
-            <div className="text-muted" style={{ fontSize: 13, marginTop: 8 }}>
-              予定なし
-            </div>
+            <div className="date">予定なし</div>
           )}
-        </div>
-
-        <div className="card" style={{ padding: 14 }}>
-          <div className="stat-label" style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-            <ArrowUpRight size={14} color="var(--expense)" /> 次の引き落とし
-          </div>
+        </button>
+        <button className="tile" onClick={() => onNavigateTab('calendar')}>
+          <span className="eyebrow">次の引き落とし</span>
           {nextWithdrawal ? (
             <>
-              <div style={{ fontSize: 14, fontWeight: 700, marginTop: 6 }}>
-                {formatShortDate(nextWithdrawal.date)}
-              </div>
-              <div
-                className={`amount-md ${
-                  nextWithdrawal.isConfirmed ? 'text-expense' : 'text-tentative'
-                }`}
-                style={{ marginTop: 2 }}
-              >
-                {formatCurrency(-nextWithdrawal.amount, true)}
-              </div>
-              <div
-                className="text-secondary"
-                style={{
-                  fontSize: 11,
-                  marginTop: 2,
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                  whiteSpace: 'nowrap',
-                }}
-              >
+              <div className="date">{formatShortDate(nextWithdrawal.date)}</div>
+              <strong className="negative">{formatCurrency(-nextWithdrawal.amount)}</strong>
+              <small>
                 {nextWithdrawal.title}
                 {!nextWithdrawal.isConfirmed && '（概算）'}
-              </div>
+              </small>
             </>
           ) : (
-            <div className="text-muted" style={{ fontSize: 13, marginTop: 8 }}>
-              予定なし
-            </div>
+            <div className="date">予定なし</div>
           )}
-        </div>
+        </button>
       </div>
-
+      {spendable.nextPaydayDate && (
+        <div className="between muted" style={{ padding: '12px 0' }}>
+          次の給与日まで
+          <span>
+            あと <b>{spendable.daysUntilNextPayday}</b> 日
+          </span>
+        </div>
+      )}
+      {hasBalance && (
+        <section className="section">
+          <div className="section-head">
+            <h2>残高予測</h2>
+            <button onClick={() => onNavigateTab('simulation')}>購入を試算</button>
+          </div>
+          <div className="panel">
+            <div className="between">
+              <span className="muted">今月末の見込み</span>
+              <strong>{formatCurrency(projection.monthEndBalance)}</strong>
+            </div>
+            <Forecast projection={projection} />
+          </div>
+        </section>
+      )}
       <h2 className="ledger-heading">今月の見通し</h2>
       <div className="card" style={{ padding: 14 }}>
         <div className="grid-3">

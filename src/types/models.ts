@@ -7,6 +7,13 @@ export interface AppSettings {
   balanceUpdatedAt: string | null; // ISO文字列
   minReserveBalance: number;
   theme: ThemeMode;
+  // Only automatic postings after the latest manual reconciliation are reversible.
+  balanceThrough?: string;
+  postings?: Record<
+    string,
+    { date: string; title: string; signed: number; held: boolean; manual?: boolean; month: string }
+  >;
+  history?: { date: string; title: string; delta: number; balance: number }[];
   onboardingDismissed: boolean;
 }
 
@@ -107,12 +114,7 @@ export interface IncomeOverride {
   isSkipped?: boolean;
 }
 
-export type CashflowCategory =
-  | 'income'
-  | 'card'
-  | 'paidy'
-  | 'installment'
-  | 'fixed_cost';
+export type CashflowCategory = 'income' | 'card' | 'paidy' | 'installment' | 'fixed_cost';
 
 export interface CashflowEvent {
   uid: string;
@@ -185,6 +187,8 @@ export interface SimulationInput {
 }
 
 export interface SimulationResult {
+  beforeProjection: ProjectionResult;
+  afterProjection: ProjectionResult;
   cardName: string;
   firstPaymentDate: string;
   firstPaymentYearMonth: string;

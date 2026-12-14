@@ -1,50 +1,110 @@
 import { useState } from 'react';
-import { Banknote, Calculator, CreditCard, Landmark, Pencil, Wallet } from 'lucide-react';
-import { formatCurrency, formatDateTimeJST } from '../logic/dateUtils';
+import { Pencil } from 'lucide-react';
+import {
+  diffDays,
+  formatCurrency as yen,
+  formatDateTimeJST,
+  getMonthEndDate,
+  toYearMonth,
+} from '../logic/dateUtils';
 import type { AppSettings, ProjectionResult } from '../types/models';
 
-interface Props {
+export function HomeOverview({
+  settings,
+  projection: p,
+  editBalance,
+}: {
   settings: AppSettings;
   projection: ProjectionResult;
   editBalance: () => void;
-  openPayments: (section: 'income' | 'cards') => void;
-  simulate: () => void;
-}
-
-export function HomeOverview({settings, projection, editBalance, openPayments, simulate}: Props) {
-  const {spendable} = projection;
-  const [period, setPeriod] = useState<'salary' | 'month'>(() => spendable.nextPaydayDate ? 'salary' : 'month');
-  const salary = period === 'salary' && !!spendable.nextPaydayDate;
-  const registered = settings.currentBalance !== null;
-  return <>
-    <section className="notebook-hero" aria-label="残高の概要">
-      <div className="notebook-cover">
-        <div className="cover-art" aria-hidden="true" />
-        <div className="cover-content">
-          <h2><Wallet size={19}/>自由に使える金額</h2>
-          <p className="cover-amount" aria-live="polite">{registered ? formatCurrency(salary ? spendable.untilNextPayday : spendable.untilMonthEnd) : '—'}</p>
-          <div className="period-picker" role="group" aria-label="利用可能額の期間">
-            <button type="button" aria-pressed={!salary} onClick={() => setPeriod('month')}>今月末まで</button>
-            <button type="button" disabled={!spendable.nextPaydayDate} aria-pressed={salary} onClick={() => setPeriod('salary')}>次の給料日まで</button>
+}) {
+  const s = p.spendable;
+  const [monthly, setMonthly] = useState(false);
+  const salary = !monthly && !!s.nextPaydayDate;
+  const known = settings.currentBalance !== null;
+  const amount = salary ? s.untilNextPayday : s.untilMonthEnd;
+  const end = salary ? s.nextPaydayDate! : getMonthEndDate(toYearMonth(p.today));
+  const days = Math.max(1, diffDays(p.today, end) + (salary ? 0 : 1));
+  const events = p.events.filter(
+    (e) =>
+      e.affectsBalance &&
+      e.date >= p.today &&
+      e.date <= end &&
+      !(salary && e.date === end && e.type === 'income')
+  );
+  const minimum = events.reduce((m, e) => Math.min(m, e.balanceAfter), p.currentBalance);
+  return (
+    <section className="hero" aria-label="残高の概要">
+      <div className="balance-top">
+        <span className="eyebrow">現在の口座残高</span>
+        <button className="outline" onClick={editBalance}>
+          <Pencil size={15} />
+          {known ? '更新' : '残高を登録'}
+        </button>
+      </div>
+      <div className="money">
+        {known ? (
+          <>
+            <small>¥</small>
+            {p.currentBalance.toLocaleString('ja-JP')}
+          </>
+        ) : (
+          '未登録'
+        )}
+      </div>
+      <div className="hero-bottom">
+        <div className="between">
+          <div>
+            <div className="eyebrow">自由に使える金額</div>
+            <div className="submoney">{known ? yen(amount) : '—'}</div>
           </div>
-          <p className="cover-caption">{!registered ? '口座残高を登録すると目安を表示します' :
-            salary ? '1日あたり '+formatCurrency(spendable.dailyUntilNextPayday ?? 0)+' · あと'+spendable.daysUntilNextPayday+'日' :
-            '最低維持残高 '+formatCurrency(settings.minReserveBalance)+' を確保'}</p>
+          <span className="mini">
+            1日あたり
+            <br />
+            <b>{known ? yen(Math.floor(amount / days)) : '—'}</b>
+          </span>
         </div>
       </div>
-      <div className="account-strip">
-        <div><span><Landmark size={15}/> {settings.bankName}の現在残高</span>
-          <strong>{registered ? formatCurrency(settings.currentBalance!) : '未登録'}</strong>
-          {registered && <small>最終更新 {formatDateTimeJST(settings.balanceUpdatedAt)}</small>}
-        </div>
-        <button className="account-edit" onClick={editBalance}><Pencil size={15}/>{registered ? '更新' : '残高を登録'}</button>
+      <div className="seg">
+        <button className={!salary ? 'active' : ''} onClick={() => setMonthly(true)}>
+          今月末まで
+        </button>
+        <button
+          disabled={!s.nextPaydayDate}
+          className={salary ? 'active' : ''}
+          onClick={() => setMonthly(false)}
+        >
+          次の給料日まで
+        </button>
       </div>
+      <details className="calc">
+        <summary>計算の内訳</summary>
+        {known ? (
+          <>
+            <div className="between">
+              期間中の最低予測残高 <b>{yen(minimum)}</b>
+            </div>
+            <div className="between">
+              最低維持残高 <b>−{yen(s.minReserveBalance)}</b>
+            </div>
+            <div className="mini">
+              差額がマイナスなら0円です。概算を含み、同日は出金を先に計算します。未登録の生活費は含みません。
+            </div>
+            {events.map((e) => (
+              <div key={e.uid} className="between">
+                <span>
+                  {e.date.slice(5)} {e.title}
+                  {!e.isConfirmed ? '（概算）' : ''}
+                </span>
+                <b>{yen(e.type === 'expense' ? -e.amount : e.amount, true)}</b>
+              </div>
+            ))}
+            <div className="mini">残高更新 {formatDateTimeJST(settings.balanceUpdatedAt)}</div>
+          </>
+        ) : (
+          '残高を登録すると目安を表示します。'
+        )}
+      </details>
     </section>
-    <div className="home-tools" aria-label="よく使う操作">
-      <button onClick={() => openPayments('income')}><Banknote/>給料を管理</button>
-      <button onClick={() => openPayments('cards')}><CreditCard/>請求を管理</button>
-      <button onClick={simulate}><Calculator/>購入を試算</button>
-    </div>
-    <p className="budget-footnote">利用可能額は登録済みの予定から計算します。未登録の生活費は含みません。</p>
-  </>;
+  );
 }

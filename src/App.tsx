@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Calculator, Calendar, CreditCard, Home, Settings } from 'lucide-react';
+import { TrendingUp, Calendar, CreditCard, Home, Settings } from 'lucide-react';
 import { BalanceModal } from './components/BalanceModal';
 import { useFinancialData } from './hooks/useFinancialData';
 import { formatShortDate } from './logic/dateUtils';
@@ -26,7 +26,9 @@ export const App: React.FC = () => {
   const [paymentsSubTab, setPaymentsSubTab] = useState<PaymentSubTab>('cards');
   const [balanceModalOpen, setBalanceModalOpen] = useState(false);
 
-  useEffect(() => { document.scrollingElement?.scrollTo?.(0, 0); }, [activeTab]);
+  useEffect(() => {
+    document.scrollingElement?.scrollTo?.(0, 0);
+  }, [activeTab]);
 
   const navigateToPayments = (sub: PaymentSubTab) => {
     setPaymentsSubTab(sub);
@@ -34,18 +36,27 @@ export const App: React.FC = () => {
   };
 
   return (
-    <div className="app-shell">
-      <header className="app-header">
-        <img className="notebook-mark" src="./icons/icon-192.png" alt="" width="44" height="44" />
-        <div>
-          <h1 className="app-header-title">{TAB_TITLES[activeTab]}</h1>
-          <div className="app-header-sub">
-            今日 {formatShortDate(today)} ・ {data.settings.bankName}
+    <div className="app contrast">
+      <header>
+        <div className="brand">
+          <div className="logo">
+            <svg viewBox="0 0 28 30" fill="none" stroke="currentColor" strokeWidth="1.3">
+              <path d="M4 8 10 14 14 4 18 14 24 8 21 22H7zM7 26h14" />
+            </svg>
+          </div>
+          <div>
+            <h1>{TAB_TITLES[activeTab]}</h1>
+            <p>
+              {formatShortDate(today)} ・ {data.settings.bankName}
+            </p>
           </div>
         </div>
+        <button aria-label="設定を開く" onClick={() => setActiveTab('settings')}>
+          <Settings size={21} />
+        </button>
       </header>
 
-      <main className="app-main">
+      <main>
         {activeTab === 'home' && (
           <HomeView
             data={data}
@@ -53,25 +64,15 @@ export const App: React.FC = () => {
             autoReflectedNotice={autoReflectedNotice}
             onDismissAutoReflectedNotice={dismissAutoReflectedNotice}
             onOpenBalanceModal={() => setBalanceModalOpen(true)}
-            onOpenPayments={navigateToPayments}
             onNavigateTab={setActiveTab}
           />
         )}
         {activeTab === 'calendar' && <CalendarView data={data} projection={projection} />}
         {activeTab === 'payments' && (
-          <PaymentsView
-            key={paymentsSubTab}
-            data={data}
-            today={today}
-            initialSubTab={paymentsSubTab}
-          />
+          <PaymentsView key={paymentsSubTab} data={data} today={today} initialSubTab={paymentsSubTab} />
         )}
         {activeTab === 'simulation' && (
-          <SimulationView
-            data={data}
-            today={today}
-            onGoToPayments={() => navigateToPayments('cards')}
-          />
+          <SimulationView data={data} today={today} onGoToPayments={() => navigateToPayments('cards')} />
         )}
         {activeTab === 'settings' && (
           <SettingsView
@@ -88,7 +89,7 @@ export const App: React.FC = () => {
         onClose={() => setBalanceModalOpen(false)}
       />
 
-      <nav className="bottom-nav" aria-label="メインナビゲーション">
+      <nav className="nav" aria-label="メインナビゲーション">
         <button
           type="button"
           className={`nav-item ${activeTab === 'home' ? 'active' : ''}`}
@@ -120,10 +121,11 @@ export const App: React.FC = () => {
           type="button"
           className={`nav-item ${activeTab === 'simulation' ? 'active' : ''}`}
           aria-current={activeTab === 'simulation' ? 'page' : undefined}
+          aria-label="シミュレーション"
           onClick={() => setActiveTab('simulation')}
         >
-          <Calculator size={20} />
-          <span>シミュレーション</span>
+          <TrendingUp size={20} />
+          <span>購入試算</span>
         </button>
         <button
           type="button"
