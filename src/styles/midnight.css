@@ -313,31 +313,6 @@ main {
   flex-direction: column;
   gap: 10px;
 }
-.key {
-  height: 43px;
-  width: 29px;
-  flex-shrink: 0;
-  color: #bdc1c7;
-  display: grid;
-  place-items: center;
-}
-.key .icon {
-  width: 29px;
-  height: 40px;
-  transform: rotate(-30deg);
-}
-.key.k1 {
-  color: #d6c6a9;
-}
-.key.k2 {
-  color: #8d91a6;
-}
-.key.k3 {
-  color: #e2dfd7;
-}
-.key.k4 {
-  color: #9eacbe;
-}
 .state {
   font-size: 12px;
   color: var(--muted);
@@ -677,34 +652,6 @@ main {
   padding: 17px 15px 17px 11px;
 }
 
-.app.contrast .key {
-  width: 51px;
-  height: 49px;
-  border-right: 1px solid #454650;
-  margin-right: 0;
-  padding-right: 10px;
-}
-
-.app.contrast .key .icon {
-  width: 37px;
-  height: 37px;
-  stroke-width: 1.25;
-  transform: rotate(-32deg);
-}
-
-.app.contrast .key.k1 {
-  color: #cdd0db;
-}
-.app.contrast .key.k2 {
-  color: #9ca4bc;
-}
-.app.contrast .key.k3 {
-  color: #eee8d9;
-}
-.app.contrast .key.k4 {
-  color: #b5afd1;
-}
-
 .app.contrast .item-amount strong {
   font-weight: 450;
 }
@@ -722,13 +669,6 @@ main {
 @media (max-width: 360px) {
   .app.contrast .pay-main {
     gap: 8px;
-  }
-  .app.contrast .key {
-    width: 40px;
-    padding-right: 6px;
-  }
-  .app.contrast .key .icon {
-    width: 28px;
   }
   .app.contrast .hero:before {
     width: 66px;
@@ -778,43 +718,6 @@ main {
 
 .app.contrast .hero .outline {
   background: #e8e8e7d9;
-}
-
-.app.contrast .key {
-  width: 66px;
-  height: 56px;
-  padding-right: 8px;
-}
-
-.app.contrast .jewel {
-  width: 55px;
-  height: 50px;
-  overflow: visible;
-  filter: drop-shadow(0 1px 1px #0007);
-}
-
-.app.contrast .key.k1 {
-  color: #c9cbd6;
-}
-.app.contrast .key.k2 {
-  color: #818798;
-}
-.app.contrast .key.k3 {
-  color: #d6cfc1;
-}
-.app.contrast .key.k4 {
-  color: #a8aac6;
-}
-
-@media (max-width: 360px) {
-  .app.contrast .key {
-    width: 48px;
-    padding-right: 5px;
-  }
-  .app.contrast .jewel {
-    width: 40px;
-    height: 42px;
-  }
 }
 
 /* Refined accessory-inspired interface */
@@ -1041,12 +944,6 @@ main {
   .chart-row {
     grid-template-columns: 28px 1fr 80px;
   }
-  .app.contrast .key {
-    width: 39px;
-  }
-  .app.contrast .jewel {
-    width: 34px;
-  }
   .hero .submoney {
     font-size: 28px;
   }
@@ -1220,13 +1117,6 @@ body {
   background: #dce3f1;
   color: #202839;
 }
-.app.contrast .key {
-  float: left;
-  margin-right: 10px;
-}
-.key img {
-  object-fit: contain;
-}
 .card:has(.calendar-grid) {
   padding: 8px 3px;
   background: transparent;
@@ -1345,15 +1235,6 @@ main > .month {
 .event-title {
   white-space: normal;
 }
-.payment-entry > div:first-child > div:first-child {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  align-items: center;
-  min-width: 0;
-}
-.payment-entry .key {
-  grid-row: span 2;
-}
 .payment-entry > div:nth-child(2) {
   flex-wrap: wrap;
 }
@@ -1362,12 +1243,6 @@ main > .month {
 }
 .payment-entry .btn-sm {
   white-space: nowrap;
-}
-.app.contrast .payment-entry .key {
-  width: 50px;
-}
-.app.contrast .payment-entry .jewel {
-  width: 44px;
 }
 .app.contrast .payment-entry {
   border-radius: 3px 3px 14px 3px !important;
@@ -1395,4 +1270,70 @@ main > .month {
   .payment-entry > div:first-child {
     flex-wrap: wrap;
   }
+}
+
+.payment-label {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
+}
+.payment-label:has(> .payment-image) {
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 10px;
+}
+.payment-image {
+  grid-row: span 2;
+  object-fit: contain;
+  border-radius: 3px;
+}
+.icon-set {
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.icon-set .btn {
+  margin: 0 6px 6px 0;
+  position: relative;
+}
+.icon-set-file {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.icon-set label:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.icon-list {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 4px;
+  font-size: 11px;
+  margin-bottom: 14px;
+}
+.icon-list > div {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+}
+.photo-frame {
+  display: block;
+  position: relative;
+  width: 34px;
+  height: 52px;
+  background: #e9eaef;
+  overflow: hidden;
+  border-radius: 2px 2px 9px 2px;
+}
+.photo-frame img {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: auto;
+  max-width: none;
+  mix-blend-mode: multiply;
 }

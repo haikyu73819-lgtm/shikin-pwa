@@ -1,4 +1,4 @@
-import { Jewel } from '../components/Jewel';
+import { PaymentImage } from '../components/PaymentImage';
 import { useConfirmation } from '../components/confirmChange';
 import React, { useState } from 'react';
 import {
@@ -583,8 +583,9 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
                           gap: 8,
                         }}
                       >
-                        <div>
-                          <Jewel name={card.name} /><div style={{fontWeight:600}}>{card.name}</div>
+                        <div className="payment-label">
+                          <PaymentImage name={card.name} />
+                          <div style={{ fontWeight: 600 }}>{card.name}</div>
                           <div className="text-secondary" style={{ fontSize: 11 }}>
                             {card.closingDay
                               ? `${card.closingDay === 31 ? '月末' : `${card.closingDay}日`}締め`
@@ -786,9 +787,10 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
                         gap: 8,
                       }}
                     >
-                      <div>
+                      <div className="payment-label">
+                        <PaymentImage name={plan.providerName} />
                         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                          <strong style={{ fontSize: 15 }}><Jewel name={plan.providerName} />{plan.productName}</strong>
+                          <strong style={{ fontSize: 15 }}>{plan.productName}</strong>
                           {m.isCompleted && <span className="badge badge-income">完済</span>}
                         </div>
                         <div className="text-secondary" style={{ fontSize: 12 }}>
@@ -989,8 +991,9 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
                                 gap: 8,
                               }}
                             >
-                              <div>
-                                <div style={{ fontWeight: 700, fontSize: 15 }}><Jewel name={fc.name} />{fc.name}</div>
+                              <div className="payment-label">
+                                <PaymentImage name={fc.name} />
+                                <div style={{ fontWeight: 700, fontSize: 15 }}>{fc.name}</div>
                                 <div className="text-secondary" style={{ fontSize: 11 }}>
                                   {freqLabel} ／ {methodLabel}
                                 </div>
@@ -1116,8 +1119,9 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
                               className="event-row"
                               style={{ justifyContent: 'space-between' }}
                             >
-                              <div className="event-left">
-                                <div className="event-title"><Jewel name={fc.name} />{fc.name}</div>
+                              <div className="event-left payment-label">
+                                <PaymentImage name={fc.name} />
+                                <div className="event-title">{fc.name}</div>
                                 <div className="event-meta">
                                   <span>
                                     {fc.frequency === 'yearly'

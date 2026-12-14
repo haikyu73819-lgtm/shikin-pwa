@@ -1,3 +1,4 @@
+import { iconNames, IconSetControl } from '../components/PaymentImage';
 import React, { useState } from 'react';
 import { ChevronRight, CreditCard, Moon, Repeat, ShieldCheck, Sun, Monitor, Wallet } from 'lucide-react';
 import { updateSettingsFields } from '../db/actions';
@@ -198,13 +199,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             setMessage('');
           }}
         >
-          {['PayPay', 'ヨドバシ', 'ペイディ', 'povo', 'その他'].map((name, i) => (
+          {iconNames.map((name, i) => (
             <option key={name} value={i + 1}>
               {name}
             </option>
           ))}
         </select>
-        <p className="muted">この端末のみ · PNG、JPEG、WebP（500KB以下）</p>
+        <p className="muted">
+          画像はこの端末だけに保存されます。未登録の場合は項目名のみ表示します。
+          <br />
+          PNG、JPEG、WebP（500KB以下）
+        </p>
         <input
           aria-label="アイコン画像"
           type="file"
@@ -232,11 +237,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           className="btn btn-secondary"
           onClick={() => {
             localStorage.removeItem('shikin-icon-' + icon);
-            setMessage('標準に戻しました');
+            setMessage('個別画像を解除しました');
           }}
         >
-          標準に戻す
+          個別画像を解除
         </button>
+        <IconSetControl />
       </section>
       <section className="card">
         <h2 className="section-title">データ管理 · 反映履歴</h2>
