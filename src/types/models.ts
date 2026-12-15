@@ -1,7 +1,15 @@
+export interface Wish {
+  id: string;
+  name: string;
+  amount?: number;
+  url?: string;
+  purchased: boolean;
+}
 export type ThemeMode = 'light' | 'dark' | 'system';
 
 export interface AppSettings {
   id: 'main';
+  wishes?: Wish[];
   bankName: string;
   currentBalance: number | null; // 初回は null（未登録）
   balanceUpdatedAt: string | null; // ISO文字列
@@ -23,6 +31,7 @@ export interface CreditCard {
   id?: number;
   name: string;
   kind: CardKind;
+  inactive?: boolean;
   closingDay: number | null; // 1-31（31は月末扱い）
   paymentDay: number; // 1-31（31は月末扱い）
   paymentMonthOffset: 1 | 2; // 1: 翌月払い, 2: 翌々月払い

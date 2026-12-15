@@ -303,6 +303,7 @@ export async function saveCard(
     await database.cards.update(card.id, {
       name: card.name,
       kind: card.kind,
+      inactive: card.inactive,
       closingDay: card.closingDay,
       paymentDay: card.paymentDay,
       paymentMonthOffset: card.paymentMonthOffset,
@@ -329,24 +330,52 @@ export async function deleteCard(cardId: number, database: ShikinDatabase = db) 
   });
 }
 
+export type PastChoice = 'included' | 'apply';
+// Called inside withPostingAdjustment. A new zero posting lets the existing
+// reconciliation pass apply just the outstanding amount, including Paidy offsets.
+async function recordPast(database: ShikinDatabase, month: string, uid: string, choice?: PastChoice) {
+  if (!choice) return;
+  const data = await loadAllData(database);
+  const { settings } = data;
+  const event = generateCashflowEvents(data, month, 1).find((e) => e.uid === uid);
+  if (
+    !event ||
+    !event.affectsBalance ||
+    settings.currentBalance === null ||
+    event.reflectedInBalance ||
+    settings.postings?.[uid]
+  )
+    return;
+  await markEventReflectedInTx(event, database);
+  if (choice === 'apply') {
+    const postings = {
+      ...settings.postings,
+      [uid]: { month, date: event.date, title: event.title, signed: 0, held: false },
+    };
+    await database.settings.update('main', { postings });
+  }
+}
+
 export async function upsertCardBill(
-  bill: Omit<CardBill, 'id'> & { id?: number },
-  database: ShikinDatabase = db
+  bill: CardBill,
+  database: ShikinDatabase = db,
+  past?: PastChoice
 ): Promise<number> {
   return withPostingAdjustment(database, async () => {
-    if (bill.id !== undefined) {
-      await database.cardBills.put(bill as CardBill);
-      return bill.id;
-    }
-    const existing = await database.cardBills
+    const old = await database.cardBills
       .where('[cardId+yearMonth]')
       .equals([bill.cardId, bill.yearMonth])
       .first();
-    if (existing && existing.id !== undefined) {
-      await database.cardBills.put({ ...existing, ...bill, id: existing.id });
-      return existing.id;
+    if (old && bill.id != null && old.id !== bill.id) throw Error('請求が重複しています');
+    if (old && past && old.reflectedInBalance) return old.id!;
+    if (old?.id && bill.id === undefined && old.reflectedInBalance && !bill.isPaid && !past) {
+      // Concurrent form saves must never undo a posting made by another tab.
+      // Explicit edits carry the existing ID.
+      bill = { ...bill, isPaid: old.isPaid, reflectedInBalance: true };
     }
-    return database.cardBills.add(bill);
+    const id = await database.cardBills.put({ ...old, ...bill, id: old?.id ?? bill.id });
+    await recordPast(database, bill.yearMonth, 'cardBill-' + id, past);
+    return id;
   });
 }
 
@@ -408,13 +437,20 @@ export async function deleteInstallment(planId: number, database: ShikinDatabase
 }
 
 // --- 固定費 ---
-export async function saveFixedCost(fc: FixedCost, database: ShikinDatabase = db): Promise<number> {
+export async function saveFixedCost(
+  fc: FixedCost,
+  database: ShikinDatabase = db,
+  past?: PastChoice
+): Promise<number> {
   return withPostingAdjustment(database, async () => {
     if (fc.id !== undefined) {
       await database.fixedCosts.put(fc);
       return fc.id;
     }
-    return database.fixedCosts.add(fc);
+    const id = await database.fixedCosts.add(fc);
+    const month = toYearMonth(fc.startDate);
+    await recordPast(database, month, 'fixedCost-' + id + '-' + month, past);
+    return id;
   });
 }
 
@@ -548,13 +584,20 @@ export async function toggleFixedCostPaid(
 }
 
 // --- アルバイト給料・臨時収入 ---
-export async function saveIncome(inc: IncomeSource, database: ShikinDatabase = db): Promise<number> {
+export async function saveIncome(
+  inc: IncomeSource,
+  database: ShikinDatabase = db,
+  past?: PastChoice
+): Promise<number> {
   return withPostingAdjustment(database, async () => {
     if (inc.id !== undefined) {
       await database.incomes.put(inc);
       return inc.id;
     }
-    return database.incomes.add(inc);
+    const id = await database.incomes.add(inc);
+    const month = toYearMonth(inc.startDate);
+    await recordPast(database, month, 'income-' + id + '-' + month, past);
+    return id;
   });
 }
 
@@ -578,7 +621,8 @@ export async function upsertMonthlyIncome(
     isReceived: boolean;
     reflectedInBalance: boolean;
   },
-  database: ShikinDatabase = db
+  database: ShikinDatabase = db,
+  past?: PastChoice
 ) {
   return withPostingAdjustment(database, async () => {
     const existing = await database.incomeOverrides
@@ -586,6 +630,7 @@ export async function upsertMonthlyIncome(
       .equals([incomeId, yearMonth])
       .first();
 
+    if (existing?.reflectedInBalance && past) return;
     const payload = {
       incomeId,
       yearMonth,
@@ -602,6 +647,7 @@ export async function upsertMonthlyIncome(
     } else {
       await database.incomeOverrides.add(payload);
     }
+    await recordPast(database, yearMonth, 'income-' + incomeId + '-' + yearMonth, past);
   });
 }
 

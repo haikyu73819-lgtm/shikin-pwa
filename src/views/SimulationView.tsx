@@ -1,4 +1,10 @@
-import { Forecast } from '../components/Forecast';
+import { Outlook, Advice, price } from '../components/Planner';
+import { gaps, recommendPlan, type Gap } from '../logic/planner';
+import { addMonths, resolveDayInMonth, parseYearMonth } from '../logic/dateUtils';
+function nextMonth(date: string) {
+  const { year, month } = parseYearMonth(addMonths(toYearMonth(date), 1));
+  return resolveDayInMonth(year, month, Number(date.slice(-2)));
+}
 import { calculateProjection } from '../logic/cashflow';
 import { diffMonths, toYearMonth } from '../logic/dateUtils';
 import React, { useEffect, useMemo, useState } from 'react';
@@ -13,6 +19,8 @@ import {
 import type { AllFinancialData } from '../types/models';
 
 interface SimulationViewProps {
+  initial?: string[];
+  openGap: (item: Gap) => void;
   data: AllFinancialData;
   today: string;
   onGoToPayments: () => void;
@@ -21,15 +29,39 @@ interface SimulationViewProps {
 const INSTALLMENT_OPTIONS = [1, 2, 3, 6, 10, 12, 24];
 const QUICK_AMOUNTS = [3000, 5000, 10000, 30000, 50000];
 
-export const SimulationView: React.FC<SimulationViewProps> = ({ data, today, onGoToPayments }) => {
-  const [selectedCardId, setSelectedCardId] = useState<number>(data.cards[0]?.id ?? 0);
-  const [amountStr, setAmountStr] = useState('');
+export const SimulationView: React.FC<SimulationViewProps> = ({
+  data,
+  today,
+  onGoToPayments,
+  initial = [],
+  openGap,
+}) => {
+  const [selectedCardId, setSelectedCardId] = useState<number>(
+    initial.length ? 0 : (data.cards[0]?.id ?? 0)
+  );
+
+  const [ids, setIds] = useState(initial);
+  const items = (data.settings.wishes ?? []).filter((x) => !x.purchased);
+  const chosen = items.filter((x) => ids.includes(x.id));
+  const [manual, setManual] = useState('');
+  const [fee, setFee] = useState('');
+  const amountStr = chosen.length
+    ? chosen.some((x) => x.amount == null)
+      ? ''
+      : String(chosen.reduce((sum, x) => sum + x.amount!, 0))
+    : manual;
+  function setAmountStr(v: string) {
+    setIds([]);
+    setManual(v);
+  }
+
   const [purchaseDate, setPurchaseDate] = useState(today);
   const [installmentCount, setInstallmentCount] = useState(1);
   const [firstPaymentDate, setFirstPaymentDate] = useState(today);
 
   const selectedCard = data.cards.find((c) => c.id === selectedCardId);
-  const available = calculateProjection(data, today).spendable.untilNextPayday;
+  const base = useMemo(() => calculateProjection(data, today, [], 11, null), [data, today]);
+  const available = base.spendable.untilNextPayday;
   useEffect(() => {
     if (!selectedCard) setFirstPaymentDate(purchaseDate);
     if (purchaseDate && selectedCard && selectedCard.id !== undefined) {
@@ -47,28 +79,60 @@ export const SimulationView: React.FC<SimulationViewProps> = ({ data, today, onG
   }, [selectedCard, purchaseDate]);
 
   const numericAmount = Number(amountStr);
-  const invalidAmount = !Number.isSafeInteger(numericAmount) || numericAmount <= 0;
+  const invalidAmount =
+    !Number.isSafeInteger(numericAmount + Number(fee)) ||
+    Number(fee) < 0 ||
+    !Number.isSafeInteger(numericAmount) ||
+    numericAmount <= 0;
   const invalidDate =
-    !purchaseDate || !firstPaymentDate || purchaseDate < today || firstPaymentDate < purchaseDate;
+    !purchaseDate ||
+    !firstPaymentDate ||
+    firstPaymentDate > addMonths(toYearMonth(today), 120) + '-31' ||
+    purchaseDate < today ||
+    firstPaymentDate < purchaseDate;
 
   const results = useMemo(() => {
     if (invalidAmount || invalidDate || data.settings.currentBalance === null) return null;
     const count = installmentCount === 1 ? 3 : installmentCount;
-    const horizon = diffMonths(toYearMonth(today), toYearMonth(firstPaymentDate)) + count + 1;
-    const simulate = (n: number) =>
+    const laterPurchase = nextMonth(purchaseDate);
+    const laterDate =
+      selectedCard &&
+      firstPaymentDate ===
+        estimateFirstPaymentDate(
+          purchaseDate,
+          selectedCard.closingDay,
+          selectedCard.paymentDay,
+          selectedCard.paymentMonthOffset
+        )
+        ? estimateFirstPaymentDate(
+            laterPurchase,
+            selectedCard.closingDay,
+            selectedCard.paymentDay,
+            selectedCard.paymentMonthOffset
+          )
+        : nextMonth(firstPaymentDate);
+    const horizon = Math.max(11, diffMonths(toYearMonth(today), toYearMonth(laterDate)) + count - 1);
+    const simulate = (n: number, later = false) =>
       simulateCardPurchase(
         data,
         {
           cardId: selectedCard?.id ?? 0,
-          amount: numericAmount,
-          purchaseDate,
+          amount: numericAmount + (n > 1 ? Number(fee) : 0),
+          purchaseDate: later ? laterPurchase : purchaseDate,
           installmentCount: n,
-          firstPaymentDate,
+          firstPaymentDate: later ? laterDate : firstPaymentDate,
         },
         today,
         horizon
       );
-    return { single: simulate(1), parts: simulate(count), count };
+    return {
+      single: simulate(1),
+      parts: simulate(count),
+      later: simulate(installmentCount, true),
+      laterPurchase,
+      horizon,
+      count,
+    };
   }, [
     data,
     invalidAmount,
@@ -79,8 +143,24 @@ export const SimulationView: React.FC<SimulationViewProps> = ({ data, today, onG
     selectedCard,
     installmentCount,
     numericAmount,
+    fee,
   ]);
   const result = installmentCount === 1 ? results?.single : results?.parts;
+
+  const advice = useMemo(
+    () =>
+      results && (selectedCard || installmentCount > 1)
+        ? recommendPlan(
+            data,
+            today,
+            numericAmount + (installmentCount > 1 ? Number(fee) : 0),
+            installmentCount,
+            selectedCardId
+          )
+        : null,
+    [results, data, today, numericAmount, fee, installmentCount, selectedCardId, selectedCard]
+  );
+  const incomplete = gaps(data, today, (results?.horizon ?? 11) + 1).length > 0;
   const minimum = (p: ReturnType<typeof calculateProjection>) =>
     p.events.reduce((m, e) => Math.min(m, e.balanceAfter), p.currentBalance);
 
@@ -101,6 +181,31 @@ export const SimulationView: React.FC<SimulationViewProps> = ({ data, today, onG
         </div>
 
         <div className="form-group">
+          {items.length > 0 && (
+            <details className="planner" open={!!chosen.length}>
+              <summary>欲しいものから選択 · {chosen.length}件</summary>
+              {items.map((w) => (
+                <label className="wish-preview" key={w.id}>
+                  <input
+                    type="checkbox"
+                    disabled={w.amount == null}
+                    checked={ids.includes(w.id)}
+                    onChange={(e) =>
+                      setIds(e.target.checked ? [...ids, w.id] : ids.filter((id) => id !== w.id))
+                    }
+                  />
+                  <span>{w.name}</span>
+                  <strong>{price(w)}</strong>
+                </label>
+              ))}
+              <small>金額未定の商品はリストで金額を登録してください。</small>
+            </details>
+          )}
+          {chosen.length > 0 && (
+            <p className="planner">
+              {chosen.map((w) => w.name).join(' ＋ ')} · 合計 {formatCurrency(Number(amountStr))}
+            </p>
+          )}
           <label className="form-label" htmlFor="sim-card">
             支払い方法
           </label>
@@ -108,7 +213,10 @@ export const SimulationView: React.FC<SimulationViewProps> = ({ data, today, onG
             id="sim-card"
             className="form-select"
             value={selectedCard?.id ?? 0}
-            onChange={(e) => setSelectedCardId(Number(e.target.value))}
+            onChange={(e) => {
+              setSelectedCardId(Number(e.target.value));
+              setFee('');
+            }}
           >
             <option value={0}>直接払い（カードなし）</option>
             {data.cards.map((c) => (
@@ -170,7 +278,10 @@ export const SimulationView: React.FC<SimulationViewProps> = ({ data, today, onG
               id="sim-count"
               className="form-select"
               value={installmentCount}
-              onChange={(e) => setInstallmentCount(Number(e.target.value))}
+              onChange={(e) => {
+                setInstallmentCount(Number(e.target.value));
+                setFee('');
+              }}
             >
               {INSTALLMENT_OPTIONS.map((n) => (
                 <option key={n} value={n}>
@@ -193,9 +304,26 @@ export const SimulationView: React.FC<SimulationViewProps> = ({ data, today, onG
             min={purchaseDate || today}
             onChange={(e) => setFirstPaymentDate(e.target.value)}
           />
+          <label className="form-label">
+            分割手数料の総額（任意・比較用 {installmentCount === 1 ? 3 : installmentCount}回）
+            <input
+              className="form-input"
+              type="number"
+              inputMode="numeric"
+              min="0"
+              placeholder="空欄なら手数料を除外"
+              value={fee}
+              onChange={(e) => setFee(e.target.value)}
+            />
+          </label>
+          {!invalidAmount && (
+            <div className="planner">
+              <Advice data={data} projection={base} amount={numericAmount} />
+            </div>
+          )}
           {invalidDate && (
             <p role="status" className="text-danger">
-              購入予定日は今日以降、引き落とし日は購入日以降を選んでください。
+              購入予定日は今日以降、初回支払日は購入日以降で10年以内を選んでください。
             </p>
           )}
           {amountStr && invalidAmount && (
@@ -212,13 +340,45 @@ export const SimulationView: React.FC<SimulationViewProps> = ({ data, today, onG
       )}
       {results && result && (
         <section className="card">
+          {advice !== null && (
+            <div className="planner advice">
+              <small>
+                {result.cardName} · {installmentCount}回の買い時（初回日を自動計算）
+              </small>
+              {!advice ? (
+                '12か月以内の購入は難しい'
+              ) : advice.hold ? (
+                '情報不足のため判定保留'
+              ) : (
+                <>
+                  <b>
+                    {advice.date} 以降
+                    {advice.estimated || (installmentCount > 1 && !fee) ? '（暫定）' : ''}
+                  </b>
+                  <p>
+                    初回 {advice.firstPaymentDate} · 購入後最低 {formatCurrency(advice.low)}
+                    。最終支払月と今後12か月のうち、遅い方まで維持額を確保できます。
+                  </p>
+                  <button
+                    className="chip"
+                    onClick={() => {
+                      setPurchaseDate(advice.date);
+                      setFirstPaymentDate(advice.firstPaymentDate);
+                    }}
+                  >
+                    この日で試算
+                  </button>
+                </>
+              )}
+            </div>
+          )}
           <h2 className="section-title">最低予測残高</h2>
           <p className="muted">
             購入前 {formatCurrency(minimum(result.beforeProjection))} · 同じ初回支払日で比較
           </p>
           {[
             [results.single, '一括'],
-            [results.parts, results.count + '回払い（手数料別）'],
+            [results.parts, results.count + (fee ? '回払い（手数料込）' : '回払い（手数料別）')],
           ].map(([r, label]) => {
             if (typeof r === 'string') return null;
             return (
@@ -232,13 +392,32 @@ export const SimulationView: React.FC<SimulationViewProps> = ({ data, today, onG
             );
           })}
           <h3>購入後の月末残高 · {installmentCount}回払い</h3>
-          <Forecast
+          <Outlook
+            data={data}
             projection={result.afterProjection}
-            months={Math.max(
-              4,
-              diffMonths(toYearMonth(today), result.firstPaymentYearMonth) + results.count + 2
-            )}
+            before={result.beforeProjection}
+            open={openGap}
           />
+          <details className="planner">
+            <summary>購入時期を比較 · {installmentCount}回払い</summary>
+            {[result, results.later].map((r, i) => (
+              <div className="plan-line" key={i}>
+                <b>{i ? results.laterPurchase : purchaseDate} 購入</b>
+                <p>
+                  初回 {r.firstPaymentDate} ／ 最終 {r.scheduledPaymentDates[installmentCount - 1]?.date}
+                  <br />
+                  期間最低 {formatCurrency(minimum(r.afterProjection))}{' '}
+                  {minimum(r.afterProjection) < data.settings.minReserveBalance && ' · 維持額未満'}
+                  {r.firstShortfall && ' · ' + r.firstShortfall.date + ' 不足'}
+                </p>
+              </div>
+            ))}
+            <small>
+              比較期間は今月から{results.horizon + 1}
+              か月。手動指定した初回支払日は翌月の同日（月末調整）で比較します。
+            </small>
+          </details>
+          {incomplete && <p className="negative">未登録の請求・収入を除いた試算です。</p>}
         </section>
       )}
       {result && (
@@ -253,7 +432,7 @@ export const SimulationView: React.FC<SimulationViewProps> = ({ data, today, onG
               ) : (
                 <>
                   <CheckCircle2 size={18} color="var(--income)" />
-                  <span>残高不足は発生しません</span>
+                  <span>{incomplete ? '登録分での不足なし（判定保留）' : '試算上の残高不足なし'}</span>
                 </>
               )}
             </h2>
@@ -269,7 +448,10 @@ export const SimulationView: React.FC<SimulationViewProps> = ({ data, today, onG
             <div className="note-box" style={{ marginBottom: 12, display: 'flex', gap: 6 }}>
               <Info size={15} style={{ flexShrink: 0, marginTop: 2 }} />
               <span>
-                分割手数料を含まない概算です（初回 {formatCurrency(result.monthlyAddition)}／計
+                {fee
+                  ? '分割手数料 ' + formatCurrency(Number(fee)) + ' 込み'
+                  : '分割手数料を含まない概算です'}
+                （初回 {formatCurrency(result.monthlyAddition)}／計
                 {installmentCount}回）。
               </span>
             </div>
@@ -300,7 +482,10 @@ export const SimulationView: React.FC<SimulationViewProps> = ({ data, today, onG
           {/* 引き落とし後の予測残高 */}
           <div className="stat-tile" style={{ background: 'var(--bg-card)', marginBottom: 10 }}>
             <span className="stat-label">
-              {formatShortDate(result.firstPaymentDate)}の引き落とし直後の予測残高（同日の入金前）
+              {formatShortDate(result.firstPaymentDate)}
+              {selectedCard
+                ? 'の引き落とし直後の予測残高（同日の入金前）'
+                : 'の直接払い直後の予測残高（予定入出金後）'}
             </span>
             <div
               style={{
