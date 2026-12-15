@@ -1,4 +1,5 @@
-import { Forecast } from '../components/Forecast';
+import { Outlook, Wishlist, GapButton } from '../components/Planner';
+import { gaps, type Gap } from '../logic/planner';
 import React from 'react';
 import { AlertTriangle, CalendarClock, CheckCircle2, X } from 'lucide-react';
 import { HomeOverview } from '../components/HomeOverview';
@@ -18,6 +19,8 @@ import type {
 } from '../types/models';
 
 interface HomeViewProps {
+  openGap: (x: Gap) => void;
+  simulate: (items: string[]) => void;
   data: AllFinancialData;
   projection: ProjectionResult;
   autoReflectedNotice: AutoReflectResult | null;
@@ -33,8 +36,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onDismissAutoReflectedNotice,
   onOpenBalanceModal,
   onNavigateTab,
+  openGap,
+  simulate,
 }) => {
   const { settings } = data;
+  const missing = gaps(data, projection.today);
+  const estimated = projection.events.some(
+    (e) => e.affectsBalance && e.date >= projection.today && !e.isConfirmed
+  );
   const { spendable, nextWithdrawal } = projection;
   const firstShortfall = projection.shortfalls.find(
     (w) =>
@@ -66,39 +75,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
   return (
     <>
-      {/* 予定日当日の自動残高反映お知らせ */}
-      {autoReflectedNotice && autoReflectedNotice.appliedEvents.length > 0 && (
-        <div className="card card-accent" style={{ padding: 14 }}>
-          <div className="section-header" style={{ marginBottom: 6 }}>
-            <h2 className="section-title" style={{ fontSize: 14 }}>
-              <CheckCircle2 size={16} color="var(--income)" /> 期日を迎えた入出金を残高へ自動反映しました
-            </h2>
-            <button
-              type="button"
-              className="icon-btn"
-              style={{ width: 28, height: 28 }}
-              aria-label="お知らせを閉じる"
-              onClick={onDismissAutoReflectedNotice}
-            >
-              <X size={15} />
-            </button>
-          </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
-            {autoReflectedNotice.appliedEvents.map((ev) => (
-              <div key={ev.uid} style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
-                <span className="text-secondary">
-                  {formatShortDate(ev.date)} {ev.title}
-                  {!ev.isConfirmed ? '（概算）' : ''}
-                </span>
-                <strong className={ev.type === 'income' ? 'text-income' : 'text-expense'}>
-                  {formatCurrency(ev.type === 'income' ? ev.amount : -ev.amount, true)}
-                </strong>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
       <HomeOverview settings={settings} projection={projection} editBalance={onOpenBalanceModal} />
       {hasBalance && projection.currentBalance < 0 && (
         <div role="alert" className="callout">
@@ -138,6 +114,55 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 {formatCurrency(firstShortfall.requiredDepositWithReserve)} 必要です。
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {(missing.length > 0 || estimated) && (
+        <aside className="planner plan-line">
+          {missing.slice(0, 2).map((x) => (
+            <GapButton key={x.month + x.kind + x.id} item={x} open={openGap} />
+          ))}
+          {missing.length > 0 && (
+            <small>
+              未登録分は予測に含みません。
+              {hasBalance &&
+                missing.length > 2 &&
+                'ほか' + (missing.length - 2) + '件は12か月表示の月別収支で確認できます。'}
+            </small>
+          )}
+          {estimated && <small>概算を含むため予測残高は変動します。</small>}
+        </aside>
+      )}
+      {/* 予定日当日の自動残高反映お知らせ */}
+      {autoReflectedNotice && autoReflectedNotice.appliedEvents.length > 0 && (
+        <div className="card card-accent" style={{ padding: 14 }}>
+          <div className="section-header" style={{ marginBottom: 6 }}>
+            <h2 className="section-title" style={{ fontSize: 14 }}>
+              <CheckCircle2 size={16} color="var(--income)" /> 期日を迎えた入出金を残高へ自動反映しました
+            </h2>
+            <button
+              type="button"
+              className="icon-btn"
+              style={{ width: 28, height: 28 }}
+              aria-label="お知らせを閉じる"
+              onClick={onDismissAutoReflectedNotice}
+            >
+              <X size={15} />
+            </button>
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+            {autoReflectedNotice.appliedEvents.map((ev) => (
+              <div key={ev.uid} style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                <span className="text-secondary">
+                  {formatShortDate(ev.date)} {ev.title}
+                  {!ev.isConfirmed ? '（概算）' : ''}
+                </span>
+                <strong className={ev.type === 'income' ? 'text-income' : 'text-expense'}>
+                  {formatCurrency(ev.type === 'income' ? ev.amount : -ev.amount, true)}
+                </strong>
+              </div>
+            ))}
           </div>
         </div>
       )}
@@ -193,73 +218,49 @@ export const HomeView: React.FC<HomeViewProps> = ({
             <button onClick={() => onNavigateTab('simulation')}>購入を試算</button>
           </div>
           <div className="panel">
-            <div className="between">
-              <span className="muted">今月末の見込み</span>
-              <strong>{formatCurrency(projection.monthEndBalance)}</strong>
-            </div>
-            <Forecast projection={projection} />
+            <Outlook projection={projection} data={data} open={openGap} />
           </div>
         </section>
       )}
-      <h2 className="ledger-heading">今月の見通し</h2>
-      <div className="card" style={{ padding: 14 }}>
-        <div className="grid-3">
-          <div className="stat-tile">
-            <span className="stat-label">今月の入金予定</span>
-            <span className="amount-sm text-income">
-              {formatCurrency(projection.monthIncomeTotal, true)}
-            </span>
+      <Wishlist data={data} projection={projection} simulate={simulate} />
+      <details className="planner">
+        <summary>直近の入出金予定（{upcomingEvents.length}件）</summary>
+        {/* 直近の入出金予定 */}
+        <div className="card">
+          <div className="section-header">
+            <h2 className="section-title">
+              <CalendarClock size={16} color="var(--accent)" /> 直近の入出金予定
+            </h2>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => onNavigateTab('payments')}
+            >
+              管理する
+            </button>
           </div>
-          <div className="stat-tile">
-            <span className="stat-label">今月の出金予定</span>
-            <span className="amount-sm text-expense">
-              {formatCurrency(-projection.monthExpenseTotal, true)}
-            </span>
-          </div>
-          <div className="stat-tile">
-            <span className="stat-label">月末予測残高</span>
-            <span className={`amount-sm ${projection.monthEndBalance < 0 ? 'text-danger' : ''}`}>
-              {hasBalance ? formatCurrency(projection.monthEndBalance) : '—'}
-            </span>
-          </div>
-        </div>
-      </div>
 
-      {/* 直近の入出金予定 */}
-      <div className="card">
-        <div className="section-header">
-          <h2 className="section-title">
-            <CalendarClock size={16} color="var(--accent)" /> 直近の入出金予定
-          </h2>
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            onClick={() => onNavigateTab('payments')}
-          >
-            管理する
-          </button>
+          {upcomingEvents.length === 0 ? (
+            <div className="empty-state">
+              今後の予定はまだ登録されていません。
+              <br />
+              「支払い」タブからカード・固定費・給料を登録できます。
+            </div>
+          ) : (
+            <div className="event-list">
+              {upcomingEvents.map((ev) => (
+                <EventRow
+                  key={ev.uid}
+                  event={ev}
+                  showDate
+                  showBalanceAfter={hasBalance}
+                  onToggleComplete={handleToggleEvent}
+                />
+              ))}
+            </div>
+          )}
         </div>
-
-        {upcomingEvents.length === 0 ? (
-          <div className="empty-state">
-            今後の予定はまだ登録されていません。
-            <br />
-            「支払い」タブからカード・固定費・給料を登録できます。
-          </div>
-        ) : (
-          <div className="event-list">
-            {upcomingEvents.map((ev) => (
-              <EventRow
-                key={ev.uid}
-                event={ev}
-                showDate
-                showBalanceAfter={hasBalance}
-                onToggleComplete={handleToggleEvent}
-              />
-            ))}
-          </div>
-        )}
-      </div>
+      </details>
     </>
   );
 };

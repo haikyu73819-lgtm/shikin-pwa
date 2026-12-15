@@ -1370,3 +1370,91 @@ main > .month {
 .icon-list .payment-cutout {
   --icon-size: clamp(32px, 10.5vw, 44px);
 }
+.planner {
+  font-size: 13px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.planner :is(p, small) {
+  display: block;
+  color: var(--muted);
+  margin: 6px 0;
+  font-size: 12px;
+}
+.planner .negative {
+  color: var(--danger);
+}
+.planner :is(input, select, label, form) {
+  min-width: 0;
+  max-width: 100%;
+}
+.planner label:not(.wish-preview) {
+  display: grid;
+  gap: 6px;
+  margin: 10px 0;
+}
+.planner .btn {
+  margin: 6px 4px 8px 0;
+}
+.planner .segmented {
+  margin: 14px 0;
+}
+.planner summary,
+.gap-link {
+  cursor: pointer;
+  min-height: 44px;
+  padding: 12px 0;
+  text-align: left;
+  font-weight: 600;
+}
+.gap-link {
+  display: block;
+  color: inherit;
+  width: 100%;
+  background: none;
+  border: none;
+  font-size: 13px;
+}
+.planner .between {
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.plan-line,
+.wish-preview {
+  padding: 14px 0;
+  border-top: 1px solid var(--line);
+}
+.wish-preview {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  width: 100%;
+  text-align: left;
+  font-size: 14px;
+  color: inherit;
+}
+.wish-preview span {
+  flex: 1;
+  min-width: 0;
+}
+.wish-preview input {
+  width: 19px;
+  height: 19px;
+  accent-color: var(--muted);
+}
+.advice {
+  border-left: 2px solid var(--muted);
+  padding: 2px 12px;
+  margin: 16px 0;
+}
+.advice b {
+  font-size: 15px;
+}
+.planner a {
+  color: inherit;
+  text-underline-offset: 4px;
+}
+.planner .chip {
+  min-height: 40px;
+}

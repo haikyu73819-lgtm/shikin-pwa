@@ -65,7 +65,7 @@ export function useFinancialData() {
       .catch(console.error);
   }, [today, data, isLoaded]);
 
-  const projection = useMemo(() => calculateProjection(data, today, [], 3, null), [data, today]);
+  const projection = useMemo(() => calculateProjection(data, today, [], 11, null), [data, today]);
 
   // テーマ適用（ライト／ダーク／システム）
   useEffect(() => {

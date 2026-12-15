@@ -1,3 +1,4 @@
+import type { Gap } from './logic/planner';
 import React, { useEffect, useState } from 'react';
 import { TrendingUp, Calendar, CreditCard, Home, Settings } from 'lucide-react';
 import { BalanceModal } from './components/BalanceModal';
@@ -22,14 +23,22 @@ const TAB_TITLES: Record<TabKey, string> = {
 export const App: React.FC = () => {
   const { today, data, projection, autoReflectedNotice, dismissAutoReflectedNotice } =
     useFinancialData();
+  const [target, setTarget] = useState<Gap>();
+  const [ids, setIds] = useState<string[]>([]);
   const [activeTab, setActiveTab] = useState<TabKey>('home');
   const [paymentsSubTab, setPaymentsSubTab] = useState<PaymentSubTab>('cards');
   const [balanceModalOpen, setBalanceModalOpen] = useState(false);
 
   useEffect(() => {
+    if (activeTab !== 'payments') setTarget(undefined);
+    if (activeTab !== 'simulation') setIds([]);
     document.scrollingElement?.scrollTo?.(0, 0);
   }, [activeTab]);
 
+  function openGap(item: Gap) {
+    setTarget(item);
+    navigateToPayments(item.kind === 'card' ? 'cards' : 'income');
+  }
   const navigateToPayments = (sub: PaymentSubTab) => {
     setPaymentsSubTab(sub);
     setActiveTab('payments');
@@ -59,6 +68,11 @@ export const App: React.FC = () => {
       <main>
         {activeTab === 'home' && (
           <HomeView
+            openGap={openGap}
+            simulate={(items) => {
+              setIds(items);
+              setActiveTab('simulation');
+            }}
             data={data}
             projection={projection}
             autoReflectedNotice={autoReflectedNotice}
@@ -69,10 +83,22 @@ export const App: React.FC = () => {
         )}
         {activeTab === 'calendar' && <CalendarView data={data} projection={projection} />}
         {activeTab === 'payments' && (
-          <PaymentsView key={paymentsSubTab} data={data} today={today} initialSubTab={paymentsSubTab} />
+          <PaymentsView
+            target={target}
+            key={paymentsSubTab}
+            data={data}
+            today={today}
+            initialSubTab={paymentsSubTab}
+          />
         )}
         {activeTab === 'simulation' && (
-          <SimulationView data={data} today={today} onGoToPayments={() => navigateToPayments('cards')} />
+          <SimulationView
+            openGap={openGap}
+            initial={ids}
+            data={data}
+            today={today}
+            onGoToPayments={() => navigateToPayments('cards')}
+          />
         )}
         {activeTab === 'settings' && (
           <SettingsView

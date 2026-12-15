@@ -309,6 +309,11 @@ export function generateCashflowEvents(
 export function sortCashflowEvents(events: CashflowEvent[]): CashflowEvent[] {
   return [...events].sort((a, b) => {
     if (a.date !== b.date) return a.date.localeCompare(b.date);
+    // Existing withdrawals always precede deposits. A discretionary direct
+    // purchase takes place only once the scheduled transactions have settled.
+    const lateA = a.isSimulated && a.cardId === 0;
+    const lateB = b.isSimulated && b.cardId === 0;
+    if (!!lateA !== !!lateB) return lateA ? 1 : -1;
     if (a.type !== b.type) {
       return a.type === 'expense' ? -1 : 1;
     }
@@ -319,16 +324,14 @@ export function sortCashflowEvents(events: CashflowEvent[]): CashflowEvent[] {
 /**
  * 予定日当日（date <= today）に達し、まだ現在残高へ反映されていないイベントを抽出する。
  */
-export function findDueEventsForAutoReflect(
-  data: AllFinancialData,
-  today: string
-): CashflowEvent[] {
+export function findDueEventsForAutoReflect(data: AllFinancialData, today: string): CashflowEvent[] {
   if (data.settings.currentBalance === null) return [];
 
-  const balanceUpdatedDate = data.settings.balanceThrough ?? isoToDateJST(data.settings.balanceUpdatedAt);
+  const balanceUpdatedDate =
+    data.settings.balanceThrough ?? isoToDateJST(data.settings.balanceUpdatedAt);
   const currentYM = toYearMonth(today);
-  const startYM = balanceUpdatedDate ? toYearMonth(balanceUpdatedDate) : addMonths(currentYM,-2);
-  const events = generateCashflowEvents(data, startYM, diffMonths(startYM,currentYM)+1);
+  const startYM = balanceUpdatedDate ? toYearMonth(balanceUpdatedDate) : addMonths(currentYM, -2);
+  const events = generateCashflowEvents(data, startYM, diffMonths(startYM, currentYM) + 1);
 
   return events.filter((ev) => {
     if (!ev.affectsBalance || data.settings.postings?.[ev.uid]?.held) return false;
@@ -369,8 +372,7 @@ export function calculateProjection(
     const balanceBefore = runningBalance;
 
     if (shouldApply) {
-      runningBalance =
-        ev.type === 'income' ? runningBalance + ev.amount : runningBalance - ev.amount;
+      runningBalance = ev.type === 'income' ? runningBalance + ev.amount : runningBalance - ev.amount;
     }
 
     const withinWarningWindow =
@@ -466,10 +468,7 @@ export function calculateProjection(
   if (nextIncomeEvent) {
     const sameDayIncomes = projectedEvents.filter(
       (ev) =>
-        ev.date === nextIncomeEvent.date &&
-        ev.type === 'income' &&
-        ev.affectsBalance &&
-        ev.amount > 0
+        ev.date === nextIncomeEvent.date && ev.type === 'income' && ev.affectsBalance && ev.amount > 0
     );
     nextPaydayTotalAmount = sameDayIncomes.reduce((sum, ev) => sum + ev.amount, 0);
     nextPaydayTitle =
@@ -538,30 +537,23 @@ export function calculateProjection(
   };
 }
 
-/**
- * クレジットカード利用シミュレーション（純粋関数：実データを一切変更しない）
- */
-export function simulateCardPurchase(
-  data: AllFinancialData,
-  input: SimulationInput,
-  today: string, minimumHorizon = 3
-): SimulationResult {
+export function paymentSchedule(data: AllFinancialData, input: SimulationInput) {
   const card = data.cards.find((c) => c.id === input.cardId);
-  const cardName = card?.name ?? '直接払い';
   const count = Math.max(1, Math.floor(input.installmentCount));
   const totalAmount = Math.max(0, Math.round(input.amount));
 
   const firstYM = toYearMonth(input.firstPaymentDate);
   const firstMonth = parseYearMonth(firstYM);
   const scheduledFirst = card && resolveDayInMonth(firstMonth.year, firstMonth.month, card.paymentDay);
-  const paymentDay = card && scheduledFirst === input.firstPaymentDate
-    ? card.paymentDay : Number(input.firstPaymentDate.split('-')[2]);
+  const paymentDay =
+    card && scheduledFirst === input.firstPaymentDate
+      ? card.paymentDay
+      : Number(input.firstPaymentDate.split('-')[2]);
 
   const baseMonthly = Math.floor(totalAmount / count);
   const remainder = totalAmount - baseMonthly * count;
 
   const scheduledPaymentDates: { date: string; amount: number }[] = [];
-  const simulatedEvents: CashflowEvent[] = [];
 
   for (let i = 0; i < count; i++) {
     const ym = addMonths(firstYM, i);
@@ -569,14 +561,33 @@ export function simulateCardPurchase(
     const dt = i === 0 ? input.firstPaymentDate : resolveDayInMonth(year, month, paymentDay);
     const amt = i === 0 ? baseMonthly + remainder : baseMonthly;
     scheduledPaymentDates.push({ date: dt, amount: amt });
+  }
+  return scheduledPaymentDates;
+}
 
+/**
+ * クレジットカード利用シミュレーション（純粋関数：実データを一切変更しない）
+ */
+export function simulateCardPurchase(
+  data: AllFinancialData,
+  input: SimulationInput,
+  today: string,
+  minimumHorizon = 3
+): SimulationResult {
+  const card = data.cards.find((c) => c.id === input.cardId);
+  const cardName = card?.name ?? '直接払い';
+  const scheduledPaymentDates = paymentSchedule(data, input);
+  const count = scheduledPaymentDates.length;
+  const firstYM = toYearMonth(input.firstPaymentDate);
+  const simulatedEvents: CashflowEvent[] = [];
+  for (const [i, { date: dt, amount: amt }] of scheduledPaymentDates.entries()) {
+    const ym = toYearMonth(dt);
     simulatedEvents.push({
       uid: `sim-purchase-${input.cardId}-${i}`,
       date: dt,
       yearMonth: ym,
       title: `${cardName}（シミュレーション）`,
-      subtitle:
-        count > 1 ? `${count}回払い（${i + 1}回目・手数料除く概算）` : '1回払いシミュレーション',
+      subtitle: count > 1 ? `${count}回払い（${i + 1}回目・試算）` : '1回払いシミュレーション',
       category: card?.kind === 'paidy' ? 'paidy' : 'card',
       type: 'expense',
       amount: amt,
@@ -591,14 +602,15 @@ export function simulateCardPurchase(
     });
   }
 
-  const horizonNeeded = Math.max(minimumHorizon, diffMonths(toYearMonth(today), addMonths(firstYM, count)) + 1);
+  const horizonNeeded = Math.max(
+    minimumHorizon,
+    diffMonths(toYearMonth(today), addMonths(firstYM, count - 1))
+  );
   // シミュレーション時は翌月・翌々月の引き落としによる残高不足も検知するため warningWindowDays=null
   const beforeProjection = calculateProjection(data, today, [], horizonNeeded, null);
   const afterProjection = calculateProjection(data, today, simulatedEvents, horizonNeeded, null);
 
-  const existingBill = data.cardBills.find(
-    (b) => b.cardId === input.cardId && b.yearMonth === firstYM
-  );
+  const existingBill = data.cardBills.find((b) => b.cardId === input.cardId && b.yearMonth === firstYM);
   const beforeBillAmount = existingBill?.amount ?? 0;
   const firstAddition = scheduledPaymentDates[0]?.amount ?? 0;
   const afterBillAmount = beforeBillAmount + firstAddition;
@@ -608,7 +620,7 @@ export function simulateCardPurchase(
     for (const ev of proj.events) {
       if (ev.date < proj.today) continue;
       if (ev.date > targetDate) break;
-      if (ev.date === targetDate && ev.type === 'income') break;
+      if (input.cardId !== 0 && ev.date === targetDate && ev.type === 'income') break;
       if (ev.affectsBalance) {
         bal = ev.balanceAfter;
       }
@@ -620,7 +632,8 @@ export function simulateCardPurchase(
   const afterBalanceAfterPayment = getBalanceAtDate(afterProjection, input.firstPaymentDate);
 
   return {
-    beforeProjection, afterProjection,
+    beforeProjection,
+    afterProjection,
     cardName,
     firstPaymentDate: input.firstPaymentDate,
     firstPaymentYearMonth: firstYM,

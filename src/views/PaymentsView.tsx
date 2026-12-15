@@ -1,3 +1,23 @@
+import type { Gap } from '../logic/planner';
+import { isoToDateJST } from '../logic/dateUtils';
+function PastField() {
+  return (
+    <label className="form-group">
+      過去の入出金
+      <select name="past" className="form-select" defaultValue="" required>
+        <option disabled value="">
+          現在の残高に含まれていますか？
+        </option>
+        <option value="included">現在の残高に反映済み（変更なし）</option>
+        <option value="apply">現在の残高に未反映（今すぐ反映）</option>
+      </select>
+    </label>
+  );
+}
+function pastChoice(e: React.FormEvent) {
+  const value = new FormData(e.currentTarget as HTMLFormElement).get('past');
+  return value === 'included' || value === 'apply' ? value : undefined;
+}
 import { PaymentImage } from '../components/PaymentImage';
 import { useConfirmation } from '../components/confirmChange';
 import React, { useState } from 'react';
@@ -24,6 +44,7 @@ import {
   deleteCard,
   deleteFixedCost,
   deleteIncome,
+  deleteCardBill,
   deleteInstallment,
   editFixedCostWithScope,
   saveCard,
@@ -71,17 +92,19 @@ interface PaymentsViewProps {
   data: AllFinancialData;
   today: string;
   initialSubTab?: PaymentSubTab;
+  target?: Gap;
 }
 
 export const PaymentsView: React.FC<PaymentsViewProps> = ({
   data,
   today,
   initialSubTab = 'cards',
+  target,
 }) => {
   const { confirmRemoval, confirmStatus, confirmPaidCount } = useConfirmation();
   const [subTab, setSubTab] = useState<PaymentSubTab>(initialSubTab);
-  const [targetYM, setTargetYM] = useState(() => toYearMonth(today));
-  const bills = data.cardBills.filter(b=>b.yearMonth===targetYM);
+  const [targetYM, setTargetYM] = useState(() => target?.month ?? toYearMonth(today));
+  const bills = data.cardBills.filter((b) => b.yearMonth === targetYM);
 
   // --- カード登録・編集モーダル ---
   const [cardModalOpen, setCardModalOpen] = useState(false);
@@ -154,6 +177,7 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
   // --- カード操作 ---
   const openNewCardModal = (presetName = '', presetKind: CardKind = 'credit') => {
     setEditingCardId(undefined);
+    setInactive(false);
     setCardName(presetName);
     setCardKind(presetKind);
     setClosingDay('31');
@@ -164,6 +188,7 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
 
   const openEditCardModal = (card: CreditCard) => {
     setEditingCardId(card.id);
+    setInactive(!!card.inactive);
     setCardName(card.name);
     setCardKind(card.kind);
     setClosingDay(card.closingDay !== null ? String(card.closingDay) : '');
@@ -172,11 +197,35 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
     setCardModalOpen(true);
   };
 
+  const [inactive, setInactive] = useState(false);
+  const cutoff = data.settings.balanceThrough ?? isoToDateJST(data.settings.balanceUpdatedAt) ?? today;
+  const needsChoice = (date: string, amount: string) =>
+    data.settings.currentBalance !== null &&
+    date &&
+    date < today &&
+    date <= cutoff &&
+    Number(amount) > 0;
+  const pastBill =
+    needsChoice(billDate, billAmount) &&
+    !bills.some(
+      (b) =>
+        b.cardId === billTargetCard?.id &&
+        (b.reflectedInBalance || (b.amount > 0 && b.paymentDate < today))
+    );
+  const pastIncome =
+    needsChoice(monthlyIncDate, monthlyIncAmount) &&
+    !data.incomeOverrides.some(
+      (o) =>
+        o.incomeId === monthlyIncTarget?.id &&
+        o.yearMonth === targetYM &&
+        (o.reflectedInBalance || (o.amount && (o.payDate ?? monthlyIncDate) < today))
+    );
   const handleSaveCard = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!cardName.trim()) return;
     await saveCard({
       id: editingCardId,
+      inactive,
       name: cardName.trim(),
       kind: cardKind,
       closingDay: closingDay ? Math.max(1, Math.min(31, Number(closingDay))) : null,
@@ -199,28 +248,30 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
     setBillModalOpen(true);
   };
 
+  const editingBill = bills.find((b) => b.cardId === billTargetCard?.id);
   const handleSaveBill = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!billTargetCard || billTargetCard.id === undefined) return;
     const amt = Math.max(0, Math.round(Number(billAmount) || 0));
-    await upsertCardBill({
+    const bill: CardBill = {
+      id: editingBill?.id,
       cardId: billTargetCard.id,
       yearMonth: targetYM,
       amount: amt,
       paymentDate: billDate,
       isConfirmed: billConfirmed,
-      isPaid: billPaid,
-      reflectedInBalance: billPaid ? billReflected : false,
+      isPaid: pastBill ? false : billPaid,
+      reflectedInBalance: !pastBill && billPaid ? billReflected : false,
       includesInstallments: billTargetCard.kind === 'paidy' ? billIncludesInstallments : false,
-    });
+    };
+    const past = pastChoice(e);
+    if (past) await upsertCardBill(bill, undefined, past);
+    else await upsertCardBill(bill);
     setBillModalOpen(false);
   };
 
   // --- 分割払い操作 ---
-  const openNewInstModal = (
-    productName = '',
-    providerName = 'ペイディあと払いプランApple専用'
-  ) => {
+  const openNewInstModal = (productName = '', providerName = 'ペイディあと払いプランApple専用') => {
     setEditingInstId(undefined);
     setInstProduct(productName);
     setInstProvider(providerName);
@@ -252,13 +303,16 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
     const totalCount = Math.max(1, Math.round(Number(instTotalCount) || 1));
     const totalAmount = Math.max(0, Math.round(Number(instTotal) || 0));
     const monthlyAmount =
-      Number(instMonthly) > 0
-        ? Math.round(Number(instMonthly))
-        : Math.round(totalAmount / totalCount);
+      Number(instMonthly) > 0 ? Math.round(Number(instMonthly)) : Math.round(totalAmount / totalCount);
 
     const paidCount = Math.max(0, Math.min(totalCount, Math.round(Number(instPaidCount) || 0)));
-    const previous = data.installments.find(plan => plan.id === editingInstId);
-    if (previous && previous.paidCount !== paidCount && !await confirmPaidCount(instProduct, paidCount)) return;
+    const previous = data.installments.find((plan) => plan.id === editingInstId);
+    if (
+      previous &&
+      previous.paidCount !== paidCount &&
+      !(await confirmPaidCount(instProduct, paidCount))
+    )
+      return;
 
     await saveInstallment({
       id: editingInstId,
@@ -296,16 +350,12 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
   };
 
   const openEditFcModal = (fc: FixedCost) => {
-    const ov = data.fixedCostOverrides.find(
-      (o) => o.fixedCostId === fc.id && o.yearMonth === targetYM
-    );
+    const ov = data.fixedCostOverrides.find((o) => o.fixedCostId === fc.id && o.yearMonth === targetYM);
     setEditingFc(fc);
     setFcScope('this_and_future');
     setFcName(fc.name);
     setFcAmount(String(ov?.amount ?? fc.amount));
-    setFcPayDay(
-      String(ov?.paymentDate ? Number(ov.paymentDate.split('-')[2]) : fc.paymentDay)
-    );
+    setFcPayDay(String(ov?.paymentDate ? Number(ov.paymentDate.split('-')[2]) : fc.paymentDay));
     setFcMethod(fc.paymentMethod);
     setFcCardId(fc.cardId ? String(fc.cardId) : '');
     setFcDeductFromBalance(Boolean(fc.deductFromBalance));
@@ -350,19 +400,23 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
         });
       }
     } else {
-      await saveFixedCost({
-        id: editingFc?.id,
-        name: fcName.trim(),
-        amount,
-        paymentDay: payDay,
-        paymentMethod: fcMethod,
-        cardId: fcMethod === 'card' && fcCardId ? Number(fcCardId) : null,
-        deductFromBalance: fcMethod === 'card' ? fcDeductFromBalance : true,
-        frequency: fcFreq,
-        startDate: fcStartDate,
-        endDate: fcEndDate || null,
-        isConfirmed: fcConfirmed,
-      });
+      await saveFixedCost(
+        {
+          id: editingFc?.id,
+          name: fcName.trim(),
+          amount,
+          paymentDay: payDay,
+          paymentMethod: fcMethod,
+          cardId: fcMethod === 'card' && fcCardId ? Number(fcCardId) : null,
+          deductFromBalance: fcMethod === 'card' ? fcDeductFromBalance : true,
+          frequency: fcFreq,
+          startDate: fcStartDate,
+          endDate: fcEndDate || null,
+          isConfirmed: fcConfirmed,
+        },
+        undefined,
+        pastChoice(e)
+      );
     }
     setFcModalOpen(false);
   };
@@ -401,17 +455,21 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
     const amount = isPerMonth ? 0 : Math.max(0, Math.round(Number(incAmount) || 0));
     const payDay = Math.max(1, Math.min(31, Number(incPayDay) || 10));
 
-    await saveIncome({
-      id: editingInc?.id,
-      sourceName: incName.trim(),
-      amount,
-      amountMode: incFreq === 'monthly' ? incAmountMode : undefined,
-      payDay,
-      frequency: incFreq,
-      startDate: incStartDate,
-      endDate: incEndDate || null,
-      isConfirmed: incConfirmed,
-    });
+    await saveIncome(
+      {
+        id: editingInc?.id,
+        sourceName: incName.trim(),
+        amount,
+        amountMode: incFreq === 'monthly' ? incAmountMode : undefined,
+        payDay,
+        frequency: incFreq,
+        startDate: incStartDate,
+        endDate: incEndDate || null,
+        isConfirmed: incConfirmed,
+      },
+      undefined,
+      pastChoice(e)
+    );
     setIncModalOpen(false);
   };
 
@@ -435,17 +493,41 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
     setMonthlyIncModalOpen(true);
   };
 
+  React.useEffect(() => {
+    if (!target) return;
+    if (target.kind === 'card') {
+      const c = data.cards.find((x) => x.id === target.id);
+      if (c)
+        openBillModal(
+          c,
+          bills.find((x) => x.cardId === c.id)
+        );
+    } else {
+      const i = data.incomes.find((x) => x.id === target.id);
+      if (i)
+        openMonthlyIncModal(
+          i,
+          data.incomeOverrides.find((o) => o.incomeId === i.id && o.yearMonth === target.month)
+        );
+    }
+  }, [target]);
   const handleSaveMonthlyInc = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!monthlyIncTarget || monthlyIncTarget.id === undefined) return;
     const amt = Math.max(0, Math.round(Number(monthlyIncAmount) || 0));
-    await upsertMonthlyIncome(monthlyIncTarget.id, targetYM, {
-      amount: amt,
-      payDate: monthlyIncDate,
-      isConfirmed: monthlyIncConfirmed,
-      isReceived: monthlyIncReceived,
-      reflectedInBalance: monthlyIncReceived ? monthlyIncReflected : false,
-    });
+    await upsertMonthlyIncome(
+      monthlyIncTarget.id,
+      targetYM,
+      {
+        amount: amt,
+        payDate: monthlyIncDate,
+        isConfirmed: monthlyIncConfirmed,
+        isReceived: pastIncome ? false : monthlyIncReceived,
+        reflectedInBalance: !pastIncome && monthlyIncReceived ? monthlyIncReflected : false,
+      },
+      undefined,
+      pastChoice(e)
+    );
     setMonthlyIncModalOpen(false);
   };
 
@@ -643,7 +725,7 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
                             </div>
                           ) : (
                             <div className="text-muted" style={{ fontSize: 14, fontWeight: 600 }}>
-                              未登録
+                              {card.inactive?'利用停止中':'未登録'}
                             </div>
                           )}
                           {bill && (
@@ -1285,7 +1367,7 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
                             className="icon-btn"
                             aria-label="収入を削除"
                             onClick={async () => {
-                              if (inc.id && await confirmRemoval(inc.sourceName, 'この入金の月別設定も削除されます。')) {
+                              if (inc.id && await confirmRemoval(inc.sourceName, 'この入金の月別設定も削除されます。残高を戻す場合は先に未入金に変更してください。')) {
                                 void deleteIncome(inc.id);
                               }
                             }}
@@ -1511,6 +1593,14 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
               <option value={1}>翌月払い（標準）</option>
               <option value={2}>翌々月払い</option>
             </select>
+            <label className="row">
+              <input
+                type="checkbox"
+                checked={inactive}
+                onChange={(e) => setInactive(e.target.checked)}
+              />
+              利用停止中（未登録の警告を停止）
+            </label>
           </div>
 
           <button type="submit" className="btn btn-primary btn-block">
@@ -1579,9 +1669,7 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
             <div className="form-group">
               <div className="switch-row">
                 <div>
-                  <div style={{ fontWeight: 600, fontSize: 13 }}>
-                    iPhone分割払いを含む合計額
-                  </div>
+                  <div style={{ fontWeight: 600, fontSize: 13 }}>iPhone分割払いを含む合計額</div>
                   <div className="text-secondary" style={{ fontSize: 11 }}>
                     ONにすると同月の分割払いとの二重計上を自動防止します
                   </div>
@@ -1596,47 +1684,79 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
             </div>
           )}
 
-          <div className="form-group">
-            <div className="switch-row">
-              <div>
-                <div style={{ fontWeight: 600, fontSize: 13 }}>支払い済み</div>
-                <div className="text-secondary" style={{ fontSize: 11 }}>
-                  引き落としが完了している場合はON
+          {pastBill ? (
+            <PastField />
+          ) : (
+            <>
+              {' '}
+              <div className="form-group">
+                <div className="switch-row">
+                  <div>
+                    <div style={{ fontWeight: 600, fontSize: 13 }}>支払い済み</div>
+                    <div className="text-secondary" style={{ fontSize: 11 }}>
+                      引き落としが完了している場合はON
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className={`switch-toggle ${billPaid ? 'on' : ''}`}
+                    aria-label="支払い済みの切替"
+                    onClick={async () => {
+                      if (
+                        billTargetCard &&
+                        (await confirmStatus(
+                          billTargetCard.name,
+                          targetYM,
+                          billPaid ? '未払い' : '支払い済み'
+                        ))
+                      )
+                        setBillPaid(!billPaid);
+                    }}
+                  />
                 </div>
               </div>
-              <button
-                type="button"
-                className={`switch-toggle ${billPaid ? 'on' : ''}`}
-                aria-label="支払い済みの切替"
-                onClick={async () => {
-                  if (billTargetCard && await confirmStatus(billTargetCard.name, targetYM, billPaid ? '未払い' : '支払い済み')) setBillPaid(!billPaid);
-                }}
-              />
-            </div>
-          </div>
-
-          {billPaid && (
-            <div className="form-group">
-              <div className="switch-row">
-                <div>
-                  <div style={{ fontWeight: 600, fontSize: 13 }}>口座残高に反映済み</div>
-                  <div className="text-secondary" style={{ fontSize: 11 }}>
-                    ONにすると今後の残高予測から二重引き落とししません
+              {billPaid && (
+                <div className="form-group">
+                  <div className="switch-row">
+                    <div>
+                      <div style={{ fontWeight: 600, fontSize: 13 }}>口座残高に反映済み</div>
+                      <div className="text-secondary" style={{ fontSize: 11 }}>
+                        ONにすると今後の残高予測から二重引き落とししません
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className={`switch-toggle ${billReflected ? 'on' : ''}`}
+                      aria-label="残高反映済みの切替"
+                      onClick={() => setBillReflected((v) => !v)}
+                    />
                   </div>
                 </div>
-                <button
-                  type="button"
-                  className={`switch-toggle ${billReflected ? 'on' : ''}`}
-                  aria-label="残高反映済みの切替"
-                  onClick={() => setBillReflected((v) => !v)}
-                />
-              </div>
-            </div>
+              )}
+            </>
           )}
-
           <button type="submit" className="btn btn-primary btn-block">
             請求額を保存
           </button>
+          {editingBill?.id && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-block"
+              onClick={async () => {
+                if (
+                  await confirmRemoval(
+                    targetYM + ' の請求',
+                    '現在残高は維持します。自動反映分を戻すには先に未払いへ変更してください。'
+                  )
+                ) {
+                  await deleteCardBill(editingBill.id!);
+                  setBillModalOpen(false);
+                }
+              }}
+            >
+              この月の請求を削除
+            </button>
+          )}
         </form>
       </BottomSheet>
 
@@ -1894,9 +2014,7 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
                 <div className="form-group">
                   <div className="switch-row">
                     <div>
-                      <div style={{ fontWeight: 600, fontSize: 13 }}>
-                        残高から自動で引き落とす
-                      </div>
+                      <div style={{ fontWeight: 600, fontSize: 13 }}>残高から自動で引き落とす</div>
                       <div className="text-secondary" style={{ fontSize: 11 }}>
                         カード・ペイディの請求額とは分けて管理する場合にON
                       </div>
@@ -1976,6 +2094,10 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
             </div>
           </div>
 
+          {!editingFc &&
+            fcFreq === 'once' &&
+            (fcMethod !== 'card' || fcDeductFromBalance) &&
+            needsChoice(fcStartDate, fcAmount) && <PastField />}
           <button type="submit" className="btn btn-primary btn-block">
             保存する
           </button>
@@ -2128,6 +2250,7 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
             </div>
           )}
 
+          {!editingInc && incFreq === 'once' && needsChoice(incStartDate, incAmount) && <PastField />}
           <button type="submit" className="btn btn-primary btn-block">
             保存する
           </button>
@@ -2190,44 +2313,57 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
             </div>
           </div>
 
-          <div className="form-group">
-            <div className="switch-row">
-              <div>
-                <div style={{ fontWeight: 600, fontSize: 13 }}>入金済み</div>
-                <div className="text-secondary" style={{ fontSize: 11 }}>
-                  予定日当日になると自動で現在残高にも反映されます
+          {pastIncome ? (
+            <PastField />
+          ) : (
+            <>
+              {' '}
+              <div className="form-group">
+                <div className="switch-row">
+                  <div>
+                    <div style={{ fontWeight: 600, fontSize: 13 }}>入金済み</div>
+                    <div className="text-secondary" style={{ fontSize: 11 }}>
+                      予定日当日になると自動で現在残高にも反映されます
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className={`switch-toggle ${monthlyIncReceived ? 'on' : ''}`}
+                    aria-label="入金済みの切替"
+                    onClick={async () => {
+                      if (
+                        monthlyIncTarget &&
+                        (await confirmStatus(
+                          monthlyIncTarget.sourceName,
+                          targetYM,
+                          monthlyIncReceived ? '未入金' : '入金済み'
+                        ))
+                      )
+                        setMonthlyIncReceived(!monthlyIncReceived);
+                    }}
+                  />
                 </div>
               </div>
-              <button
-                type="button"
-                className={`switch-toggle ${monthlyIncReceived ? 'on' : ''}`}
-                aria-label="入金済みの切替"
-                onClick={async () => {
-                  if (monthlyIncTarget && await confirmStatus(monthlyIncTarget.sourceName, targetYM, monthlyIncReceived ? '未入金' : '入金済み')) setMonthlyIncReceived(!monthlyIncReceived);
-                }}
-              />
-            </div>
-          </div>
-
-          {monthlyIncReceived && (
-            <div className="form-group">
-              <div className="switch-row">
-                <div>
-                  <div style={{ fontWeight: 600, fontSize: 13 }}>口座残高に反映済み</div>
-                  <div className="text-secondary" style={{ fontSize: 11 }}>
-                    ONにすると今後の残高予測に二重加算されません
+              {monthlyIncReceived && (
+                <div className="form-group">
+                  <div className="switch-row">
+                    <div>
+                      <div style={{ fontWeight: 600, fontSize: 13 }}>口座残高に反映済み</div>
+                      <div className="text-secondary" style={{ fontSize: 11 }}>
+                        ONにすると今後の残高予測に二重加算されません
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className={`switch-toggle ${monthlyIncReflected ? 'on' : ''}`}
+                      aria-label="残高反映済みの切替"
+                      onClick={() => setMonthlyIncReflected((v) => !v)}
+                    />
                   </div>
                 </div>
-                <button
-                  type="button"
-                  className={`switch-toggle ${monthlyIncReflected ? 'on' : ''}`}
-                  aria-label="残高反映済みの切替"
-                  onClick={() => setMonthlyIncReflected((v) => !v)}
-                />
-              </div>
-            </div>
+              )}
+            </>
           )}
-
           <button type="submit" className="btn btn-primary btn-block">
             この月の給料を保存
           </button>

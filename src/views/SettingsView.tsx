@@ -1,3 +1,4 @@
+import { BackupPanel } from '../components/BackupPanel';
 import { iconNames, IconSetControl } from '../components/PaymentImage';
 import React, { useState } from 'react';
 import { ChevronRight, CreditCard, Moon, Repeat, ShieldCheck, Sun, Monitor, Wallet } from 'lucide-react';
@@ -244,6 +245,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </button>
         <IconSetControl />
       </section>
+      <BackupPanel />
       <section className="card">
         <h2 className="section-title">データ管理 · 反映履歴</h2>
         <p className="muted">
