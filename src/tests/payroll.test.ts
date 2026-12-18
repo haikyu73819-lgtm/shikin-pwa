@@ -116,3 +116,49 @@ it('rejects malformed dates, duplicate rows and invalid money. Zero take-home re
  await apply(parse([{...net,netPay:0}])[0]);
  expect((await projection()).monthEndBalance).toBe(10000);
 });
+import {incoming,beforeCloud} from '../db/receive';
+it('cloud preview is inert, independent backup survives repeats and net updates',async()=>{
+ const baseline=await current(db);
+ const batch=await incoming([p],db,day);
+ expect((await current(db)).rows).toEqual(baseline.rows);
+ await beforeCloud(db);await batch.apply(()=>true);
+ await beforeCloud(db);
+ expect((await db.recovery.get('beforeCloud'))?.rows).toEqual(baseline.rows);
+ expect((await incoming([p],db,day)).lines).toHaveLength(0);
+ await (await incoming([net],db,day)).apply(()=>true);
+ expect((await projection()).monthEndBalance).toBe(71000);
+ expect((await data()).settings.currentBalance).toBe(10000);
+ expect(await db.payrolls.count()).toBe(1);
+});
+it('cloud guards cancellations, restored, stale, date changes, paid and conflicting records',async()=>{
+ await apply();
+ for(const row of [{...net,restored:true},{...net,payDate:'2027-01-09'}, {...p,revision:2,status:'cancelled',estimatedGross:0},{...net,revision:1}]){
+   const batch=await incoming([row],db,day);
+   expect(batch.pending).toHaveLength(1);await batch.apply(()=>true);
+ }
+ await (await incoming([],db,day)).apply(()=>true);
+ expect((await get()).revision).toBe(1);
+ await apply(net);await settle(await get(),'added',db,due);
+ const batch=await incoming([{...net,revision:3,netPay:90000}],db,due);
+ expect(batch.pending).toHaveLength(1);await batch.apply(()=>true);
+ expect((await data()).settings.currentBalance).toBe(71000);
+});
+it('cloud cannot reactivate disabled entries, write after disconnect or use stale previews',async()=>{
+ const batch=await incoming([p],db,day);
+ await expect(batch.apply(()=>false)).rejects.toThrow();
+ expect(await db.payrolls.count()).toBe(0);
+ await db.incomes.add({sourceName:'給与',amount:1000,payDay:8,startDate:due,frequency:'once',isConfirmed:true});
+ await expect(batch.apply(()=>true)).rejects.toThrow();
+ expect((await incoming([p],db,day)).pending).toHaveLength(1);
+ await apply();await settle(await get(),'disable',db,day);
+ await (await incoming([net],db,day)).apply(()=>true);
+ expect((await get()).disabled).toBe(true);
+});
+it('a held month does not block a valid month and invalid input cannot overwrite data',async()=>{
+ const next={...p,workMonth:'2027-01',id:'koyomi-job01-2027-01',payDate:'2027-02-10'};
+ const batch=await incoming([{...p,restored:true},next],db,day);
+ await batch.apply(()=>true);
+ expect((await db.payrolls.toArray()).map(row=>row.id)).toEqual([next.id]);
+ await expect(incoming([p,p],db,day)).rejects.toThrow();
+ expect(await db.payrolls.count()).toBe(1);
+});

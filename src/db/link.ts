@@ -17,7 +17,7 @@ export function preview(data:AllFinancialData,p:Pay,today=getTodayJST()){
   return {p,old,hits,state,stamp};
 }
 export type Choice={p:Pay;stamp:string;mode:string};
-export async function commitPay(items:Choice[],database=db,today=getTodayJST()){
+export async function commitPay(items:Choice[],database=db,today=getTodayJST(),valid=()=>true){
   if(!items.length)throw Error('取り込む給与を選択してください');
   await database.transaction('rw',database.tables,async tx=>{
     const data=await loadAllData(database);
@@ -36,6 +36,7 @@ export async function commitPay(items:Choice[],database=db,today=getTodayJST()){
       const importedAt=getNowISOJST();
       const row:LinkedPay={...p,importedAt,accepted:hits.map(fingerprint),replace,
         history:[...(old?.history||[]),importedAt.slice(0,10)+' '+check.state+' '+amount(p).toLocaleString('ja-JP')+'円'].slice(-30)};
+      if(!valid())throw Error('changed');
       await database.payrolls.put(row);
       data.payrolls=[...(data.payrolls||[]).filter(x=>x.id!==row.id),row];
     }

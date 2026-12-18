@@ -1,5 +1,6 @@
 import {useConfirmation} from './confirmChange';
-import { useState } from 'react';
+import {cloud,reviewEvent} from '../db/receive';
+import { createElement, useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db/database';
 import { current, decodeBackup, encodeBackup, restoreBackup, type Snapshot } from '../db/backup';
@@ -8,7 +9,7 @@ import { active, amount, actionable, conflict, label, parsePay, type LinkedPay }
 import { formatCurrency as yen, getTodayJST } from '../logic/dateUtils';
 import type { AllFinancialData } from '../types/models';
 
-const names:Record<string,string>={beforePhase4:'Phase 4 移行前',beforeImport:'前回の取り込み直前',beforeConfirm:'入金確認・解除直前',beforeRestore:'前回の復元直前'};
+const names:Record<string,string>={beforeCloud:'自動連携前',beforePhase4:'Phase 4 移行前',beforeImport:'前回の取り込み直前',beforeConfirm:'入金確認・解除直前',beforeRestore:'前回の復元直前'};
 const status=(data:AllFinancialData,p:LinkedPay)=>p.disabled?'解除済み':p.received?'残高反映済み':!active(p)?'取消済み':conflict(p,manual(data,p))?'手入力と競合・予測保留':p.payDate<=getTodayJST()?'入金確認待ち':'予測中';
 export function LinkedSummary({data,month}:{data:AllFinancialData;month?:string}){
   const rows=(data.payrolls||[]).filter(p=>active(p)&&(month?p.payDate.startsWith(month):!p.received)).sort((a,b)=>a.payDate.localeCompare(b.payDate));
@@ -46,6 +47,15 @@ export function PayrollPanel({data}:{data:AllFinancialData}){
     setBusy(true);setMessage('');
     try{await fn()}catch(e){setMessage(e instanceof Error?e.message:'処理に失敗しました')}finally{setBusy(false)}
   }
+  useEffect(()=>{
+    function review(e:Event){
+      const rows=(e as CustomEvent<ReturnType<typeof parsePay>>).detail;
+      setRestore(undefined);
+      setLines(rows.map(p=>({...preview(data,p),mode:''})));
+    }
+    window.addEventListener(reviewEvent,review);
+    return ()=>window.removeEventListener(reviewEvent,review);
+  },[data]);
   async function choose(file:File,backup=false){
     setLines([]);setRestore(undefined);
     if(file.size>(backup?50000000:2000000))throw Error('ファイルが大きすぎます');
@@ -69,6 +79,7 @@ export function PayrollPanel({data}:{data:AllFinancialData}){
   return <div className="linked">
     <section className="card">
       <h2 className="section-title">こよみ連携</h2>
+      {createElement('pay-cloud')}
       <p>こよみの「給与」から書き出したファイルを選びます。手取りが未登録の月は額面で試算します。</p>
       {picker(false)}
       {lines.map(({p,old,hits,state,mode},index)=><div key={p.id} className="linkItem">
@@ -92,7 +103,7 @@ export function PayrollPanel({data}:{data:AllFinancialData}){
         <p>選択した給与だけを予測に反映します。現在残高は変わりません。</p>
         <button className="btn btn-primary" disabled={busy||!selected.length} onClick={()=>run(async()=>{
           if(!await confirmLink(selected.length+'件の連携内容を反映しますか？'))return;
-          await commitPay(selected);setMessage(selected.length+'件を反映しました');setLines([]);
+          await commitPay(selected);cloud.schedule();setMessage(selected.length+'件を反映しました');setLines([]);
         })}>{selected.length}件を反映</button>
         <button className="btn btn-secondary" onClick={()=>setLines([])}>閉じる</button>
       </>}
@@ -127,7 +138,7 @@ export function PayrollPanel({data}:{data:AllFinancialData}){
         <p>復元後の残高　{restore.rows.settings[0].currentBalance===null?'未登録':yen(restore.rows.settings[0].currentBalance)}</p>
         <p>全件を置き換えます。現在のデータは復元直前の控えに保存します。起動後は既存の期日処理が再開します。</p>
         <button className="btn btn-primary" disabled={busy} onClick={()=>run(async()=>{
-          if(await confirmLink('現在の家計データをこのバックアップで置き換えますか？')){await restoreBackup(db,restore);location.reload()}
+          if(await confirmLink('現在の家計データをこのバックアップで置き換えますか？')){cloud.pause();await restoreBackup(db,restore);location.reload()}
         })}>全件を復元</button>
         <button className="btn btn-secondary" onClick={()=>setRestore(undefined)}>キャンセル</button>
       </div>}
