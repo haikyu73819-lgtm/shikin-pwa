@@ -1,4 +1,4 @@
-import { calculateProjection, generateCashflowEvents } from '../logic/cashflow';
+import { calculateProjection, forecastEvents } from '../logic/cashflow';
 import { diffMonths } from '../logic/dateUtils';
 import React, { useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
@@ -50,7 +50,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({ data, projection: in
     const map = new Map<string, ProjectedEvent[]>();
     const visible =
       delta < 0
-        ? generateCashflowEvents(data, addMonths(viewYearMonth, -1), 3).map((e) => ({
+        ? forecastEvents(data, addMonths(viewYearMonth, -1), 3, initial.today).map((e) => ({
             ...e,
             balanceBefore: 0,
             balanceAfter: 0,

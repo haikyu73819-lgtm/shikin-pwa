@@ -1,3 +1,4 @@
+import { active, overlay } from './payroll';
 import type {
   AllFinancialData,
   CashflowEvent,
@@ -331,6 +332,8 @@ export function findDueEventsForAutoReflect(
   const events = generateCashflowEvents(data, startYM, diffMonths(startYM,currentYM)+1);
 
   return events.filter((ev) => {
+    if (ev.sourceType === 'koyomi') return false;
+    if (ev.sourceType === 'income' && data.payrolls?.some(p => active(p) && p.replace === ev.uid)) return false;
     if (!ev.affectsBalance || data.settings.postings?.[ev.uid]?.held) return false;
     if (ev.amount <= 0) return false;
     if (ev.date > today) return false;
@@ -343,6 +346,12 @@ export function findDueEventsForAutoReflect(
  * 残高推移・残高不足警告・自由に使える金額を計算するメイン関数
  * @param warningWindowDays 残高不足警告の対象日数（デフォルト30日以内。シミュレーション時は null で全期間）
  */
+export function forecastEvents(data:AllFinancialData,start:string,count:number,today:string){
+  const raw=generateCashflowEvents(data,start,count);
+  if(!data.payrolls?.length)return raw;
+  return sortCashflowEvents(overlay(raw,data.payrolls,today,start,addMonths(start,count-1)));
+}
+
 export function calculateProjection(
   data: AllFinancialData,
   today: string,
@@ -352,7 +361,7 @@ export function calculateProjection(
 ): ProjectionResult {
   const currentYM = toYearMonth(today);
   const startYM = addMonths(currentYM, -1);
-  const baseEvents = generateCashflowEvents(data, startYM, horizonMonths + 2);
+  const baseEvents = forecastEvents(data,startYM,horizonMonths+2,today);
   const allEvents = sortCashflowEvents([...baseEvents, ...extraEvents]);
 
   const currentBalance = data.settings.currentBalance ?? 0;

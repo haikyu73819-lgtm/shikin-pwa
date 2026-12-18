@@ -1,3 +1,4 @@
+import { LinkedSummary } from '../components/PayrollPanel';
 import { Forecast } from '../components/Forecast';
 import React from 'react';
 import { AlertTriangle, CalendarClock, CheckCircle2, X } from 'lucide-react';
@@ -100,6 +101,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
       )}
 
       <HomeOverview settings={settings} projection={projection} editBalance={onOpenBalanceModal} />
+      <LinkedSummary data={data}/>
       {hasBalance && projection.currentBalance < 0 && (
         <div role="alert" className="callout">
           {projection.today} 現在 {formatCurrency(-projection.currentBalance)} 不足しています

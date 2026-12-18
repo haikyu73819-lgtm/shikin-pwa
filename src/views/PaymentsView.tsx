@@ -1,3 +1,4 @@
+import { LinkedSummary } from '../components/PayrollPanel';
 import { PaymentImage } from '../components/PaymentImage';
 import { useConfirmation } from '../components/confirmChange';
 import React, { useState } from 'react';
@@ -1193,6 +1194,7 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
       {/* === 4. アルバイト給料・臨時収入（シフト制対応） === */}
       {subTab === 'income' && (
         <>
+          <LinkedSummary data={data} month={targetYM}/>
           <div className="card">
             <div className="section-header">
               <h2 className="section-title">
@@ -1368,6 +1370,7 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({
                                 type="button"
                                 className="btn btn-secondary btn-sm"
                                 style={{ flex: 1, padding: '0 8px' }}
+                                disabled={data.payrolls?.some(p=>!p.disabled&&p.status!=='cancelled'&&p.replace==='income-'+inc.id+'-'+targetYM)}
                                 onClick={async () =>
                                   await confirmStatus(inc.sourceName, targetYM, isReceived ? '未入金' : '入金済み') &&
                                   toggleIncomeReceived(inc.id!, targetYM, !isReceived, !isReceived)

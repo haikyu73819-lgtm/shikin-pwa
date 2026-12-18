@@ -39,7 +39,7 @@ export const EventRow: React.FC<EventRowProps> = ({
         event.isCompleted ? 'completed' : ''
       }`}
     >
-      {onToggleComplete && (
+      {onToggleComplete && event.sourceType !== 'koyomi' && (
         <button
           type="button"
           onClick={async () => {

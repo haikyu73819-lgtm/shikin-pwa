@@ -18,6 +18,7 @@ export function useFinancialData() {
   const incomes = useLiveQuery(() => db.incomes.toArray(), []) ?? [];
   const incomeOverrides = useLiveQuery(() => db.incomeOverrides.toArray(), []) ?? [];
 
+  const payrolls = useLiveQuery(() => db.payrolls.toArray(), []) ?? [];
   const isLoaded =
     useLiveQuery(async () => {
       const s = await db.settings.get('main');
@@ -47,8 +48,9 @@ export function useFinancialData() {
       fixedCostOverrides,
       incomes,
       incomeOverrides,
+      payrolls,
     }),
-    [settings, cards, cardBills, installments, fixedCosts, fixedCostOverrides, incomes, incomeOverrides]
+    [settings, cards, cardBills, installments, fixedCosts, fixedCostOverrides, incomes, incomeOverrides, payrolls]
   );
 
   // Dexie serializes competing tabs. Observe edits as well as additions.
@@ -63,7 +65,7 @@ export function useFinancialData() {
         if (result.appliedEvents.length) setAutoReflectedNotice(result);
       })
       .catch(console.error);
-  }, [today, data, isLoaded]);
+  }, [today, settings, cards, cardBills, installments, fixedCosts, fixedCostOverrides, incomes, incomeOverrides, isLoaded]);
 
   const projection = useMemo(() => calculateProjection(data, today, [], 3, null), [data, today]);
 

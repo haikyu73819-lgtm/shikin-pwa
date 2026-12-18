@@ -130,7 +130,7 @@ export interface CashflowEvent {
   reflectedInBalance: boolean; // 口座残高に反映済み
   affectsBalance: boolean; // 今後の口座残高予測に計算するか
   excludedReason?: string; // 二重計上防止・反映済みの理由
-  sourceType: 'income' | 'cardBill' | 'installment' | 'fixedCost';
+  sourceType: 'koyomi' | 'income' | 'cardBill' | 'installment' | 'fixedCost';
   sourceId: number;
   installmentIndex?: number; // 何回目の支払いか（1-based）
   cardId?: number | null;
@@ -208,6 +208,7 @@ export interface SimulationResult {
 }
 
 export interface AllFinancialData {
+  payrolls?: import('../logic/payroll').LinkedPay[];
   settings: AppSettings;
   cards: CreditCard[];
   cardBills: CardBill[];

@@ -52,6 +52,8 @@ export function ConfirmationProvider({ children }: { children: ReactNode }) {
 export function useConfirmation() {
   const ask = useContext(Confirmation);
   return {
+    confirmLink: (detail: string) =>
+      ask({title: '変更内容の確認', detail, action: '変更する'}),
     confirmRemoval: (name: string, detail: string) =>
       ask({title: `「${name}」を削除しますか？`, detail, action: '削除する'}),
     confirmStatus: (name: string, period: string, next: string) =>

@@ -1,3 +1,4 @@
+import { PayrollPanel } from '../components/PayrollPanel';
 import { iconNames, IconSetControl } from '../components/PaymentImage';
 import React, { useState } from 'react';
 import { ChevronRight, CreditCard, Moon, Repeat, ShieldCheck, Sun, Monitor, Wallet } from 'lucide-react';
@@ -60,6 +61,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
       </div>
 
+      <PayrollPanel data={data}/>
       {/* 最低維持残高 */}
       <div className="card">
         <div className="section-header">

@@ -104,7 +104,7 @@ export const BalanceModal: React.FC<BalanceModalProps> = ({ open, settings, onCl
         </div>
 
         <div className="note-box" style={{ marginBottom: 14 }}>
-          予定日当日になった入出金は自動で現在残高に反映されますが、実際の銀行残高とズレた場合はいつでもここから手動で上書きできます。
+          こよみ連携給与は自動加算されません。「今日以前の予定は反映済み」を選ぶと、その給与も入力した残高に含まれるものとして扱います。通常の入出金は予定日に自動反映されますが、実際の銀行残高とズレた場合はいつでもここから手動で上書きできます。
         </div>
 
         <button type="submit" className="btn btn-primary btn-block">

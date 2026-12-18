@@ -20,7 +20,7 @@ import type {
   ThemeMode,
 } from '../types/models';
 
-async function loadAllData(database: ShikinDatabase): Promise<AllFinancialData> {
+export async function loadAllData(database: ShikinDatabase): Promise<AllFinancialData> {
   const settings = await ensureInitialSettings(database);
   const [cards, cardBills, installments, fixedCosts, fixedCostOverrides, incomes, incomeOverrides] =
     await Promise.all([
@@ -41,6 +41,7 @@ async function loadAllData(database: ShikinDatabase): Promise<AllFinancialData> 
     fixedCostOverrides,
     incomes,
     incomeOverrides,
+    payrolls: await database.payrolls.toArray(),
   };
 }
 
@@ -69,6 +70,7 @@ export async function updateBankBalance(
       database.fixedCostOverrides,
       database.incomes,
       database.incomeOverrides,
+      database.payrolls,
     ],
     async () => {
       const current = await ensureInitialSettings(database);
@@ -93,6 +95,10 @@ export async function updateBankBalance(
 
       if (markPast) {
         const allData = await loadAllData(database);
+        for(const p of allData.payrolls??[]){
+          if(!p.disabled && !p.received && p.status!=='cancelled' && p.payDate<=today)
+            await database.payrolls.update(p.id,{received:'included'});
+        }
         const startYM = addMonths(toYearMonth(today), -2);
         const events = generateCashflowEvents(allData, startYM, 4);
         const pastOrTodayDue = events.filter(
@@ -108,7 +114,7 @@ export async function updateBankBalance(
 
 async function markEventReflectedInTx(
   ev: {
-    sourceType: 'income' | 'cardBill' | 'installment' | 'fixedCost';
+    sourceType: 'koyomi' | 'income' | 'cardBill' | 'installment' | 'fixedCost';
     sourceId: number;
     yearMonth: string;
     installmentIndex?: number;
@@ -118,6 +124,7 @@ async function markEventReflectedInTx(
   },
   database: ShikinDatabase
 ) {
+  if (ev.sourceType === 'koyomi') return;
   if (ev.sourceType === 'cardBill' && ev.sourceId > 0) {
     await database.cardBills.update(ev.sourceId, {
       isPaid: true,
@@ -200,6 +207,7 @@ export async function applyDueEventsToBalance(
       database.fixedCostOverrides,
       database.incomes,
       database.incomeOverrides,
+      database.payrolls,
     ],
     async () => {
       const allData = await loadAllData(database);

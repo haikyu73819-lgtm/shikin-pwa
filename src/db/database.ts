@@ -1,3 +1,5 @@
+import { protect, type Snapshot } from './backup';
+import type { LinkedPay } from '../logic/payroll';
 import Dexie, { type Table } from 'dexie';
 import { DEFAULT_BANK_NAME } from '../constants/presets';
 import type {
@@ -31,6 +33,9 @@ export class ShikinDatabase extends Dexie {
   incomes!: Table<IncomeSource, number>;
   incomeOverrides!: Table<IncomeOverride, number>;
 
+  payrolls!: Table<LinkedPay,string>;
+  recovery!: Table<Snapshot,string>;
+
   constructor(dbName = 'ShikinKanriPWA_DB') {
     super(dbName);
     this.version(1).stores({
@@ -43,6 +48,9 @@ export class ShikinDatabase extends Dexie {
       incomes: '++id, sourceName, frequency',
       incomeOverrides: '++id, incomeId, yearMonth, [incomeId+yearMonth]',
     });
+    // Additive upgrade: Dexie rolls back both stores if the snapshot fails.
+    this.version(2).stores({payrolls:'id, payDate', recovery:'id'})
+      .upgrade(tx => protect(tx,'beforePhase4'));
   }
 }
 
